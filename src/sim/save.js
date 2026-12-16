@@ -1,0 +1,818 @@
+import {
+  PHASES,
+  PHASE_META,
+  LANDING_ZONES,
+  CARGO_CATALOG,
+  WEARABLE_STRUCT_TYPES,
+} from '../data/config.js';
+import { AudioFX } from '../audio/audio.js';
+import { GameState } from './state.js';
+
+/* ===================================================================
+   1C. ACTIVE MISSION SAVE, MULTI-SLOT MANAGER & JSON SNAPSHOT I/O
+   =================================================================== */
+export const ActiveSave = (function createActiveSave() {
+  const STORAGE_KEY = 'regolith_first_step_active_save_v2';
+  const SLOT_INDEX_KEY = 'regolith_first_step_slot_index_v1';
+  const SLOT_KEY_PREFIX = 'regolith_first_step_slot_';
+  let lastSavedAtMs = 0;
+
+  const handlers = {
+    resetAutoSaveTimer: null,
+    onBeforePhaseResume: null,
+    onAfterPhaseResume: null,
+  };
+
+  function cloneJSON(obj) {
+    return obj === null || obj === undefined ? obj : JSON.parse(JSON.stringify(obj));
+  }
+
+  function formatSaveMet(totalSeconds) {
+    const safe = Math.max(0, Number(totalSeconds) || 0);
+    const hrs = Math.floor(safe / 3600);
+    const mins = Math.floor((safe % 3600) / 60);
+    const secs = Math.floor(safe % 60);
+    const tenths = Math.floor((safe % 1) * 10);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `T+${pad(hrs)}:${pad(mins)}:${pad(secs)}.${tenths}`;
+  }
+
+  function validateSaveData(data) {
+    if (!data || data.version !== 2) return null;
+    if (!PHASES.includes(data.phase) || data.phase === 'ORBIT_SELECT') return null;
+    const site = LANDING_ZONES.find((z) => z.id === data.committedSiteId);
+    if (!site) return null;
+    return { data, site };
+  }
+
+  function canSaveCurrentRun() {
+    if (!GameState || GameState.phase === 'ORBIT_SELECT') return false;
+    if (!GameState.committedSite) return false;
+    if (GameState.phase === 'HUNKER_DOWN' && GameState.hunker.status === 'FAILED') {
+      return false;
+    }
+    if (GameState.builder.lifeSupport && GameState.builder.lifeSupport.colonyLost) {
+      return false;
+    }
+    return true;
+  }
+
+  function serialize() {
+    const p = GameState.prologue;
+    const m = GameState.manifest;
+    const h = GameState.hunker;
+    const b = GameState.builder;
+    const site = GameState.committedSite || LANDING_ZONES[0];
+
+    return {
+      version: 2,
+      savedAtISO: new Date().toISOString(),
+      phase: GameState.phase,
+      selectedSiteId: GameState.selectedSiteId || site.id,
+      committedSiteId: site.id,
+      metSeconds: GameState.metSeconds,
+      rocketsChartered: GameState.rocketsChartered,
+      runRecorded: Boolean(GameState.runRecorded),
+      prologue: {
+        astronaut: cloneJSON(p.astronaut),
+        objects: cloneJSON(p.objects),
+        debris: cloneJSON(p.debris),
+        debrisFields: Array.isArray(p.debrisFields) ? cloneJSON(p.debrisFields) : [],
+        salvageBonus: p.salvageBonus
+          ? cloneJSON(p.salvageBonus)
+          : { botParts: 0, regolith: 0, ice: 0 },
+        salvageAppliedToBuilder: Boolean(p.salvageAppliedToBuilder),
+        hasTransceiver: Boolean(p.hasTransceiver),
+        allRestored: Boolean(p.allRestored),
+        lowWarnPlayed: Boolean(p.lowWarnPlayed),
+        blueprintsRecovered: Boolean(p.blueprintsRecovered),
+        footprints: Array.isArray(p.footprints) ? cloneJSON(p.footprints.slice(-140)) : [],
+      },
+      manifest: {
+        returnPhase: m.returnPhase,
+        precisionMode: m.precisionMode,
+        quantities: cloneJSON(m.quantities),
+        lockedPayload: cloneJSON(m.lockedPayload),
+      },
+      hunker: {
+        hoursTotal: h.hoursTotal,
+        hoursRemaining: h.hoursRemaining,
+        speed: h.speed,
+        power: h.power,
+        o2: h.o2,
+        cabinTemp: h.cabinTemp,
+        powerDrainPerHr: h.powerDrainPerHr,
+        o2DrainPerHr: h.o2DrainPerHr,
+        solarTricklePerHr: h.solarTricklePerHr,
+        switches: cloneJSON(h.switches),
+        astronautInside: Boolean(h.astronautInside),
+        panelDust: h.panelDust,
+        brushProgress: h.brushProgress,
+        beaconPlaced: Boolean(h.beaconPlaced),
+        beaconX: typeof h.beaconX === 'number' ? h.beaconX : null,
+        beaconY: typeof h.beaconY === 'number' ? h.beaconY : null,
+        beaconSpot: h.beaconSpot ? cloneJSON(h.beaconSpot) : { x: -175, y: 125 },
+        beaconProgress: h.beaconProgress,
+        activeEvaTask: h.activeEvaTask,
+        pendingEvaTask: h.pendingEvaTask,
+        hasDustFilters: Boolean(h.hasDustFilters),
+        hasThermalBlankets: Boolean(h.hasThermalBlankets),
+        status: h.status,
+        landingProgress: h.landingProgress,
+        podLanded: Boolean(h.podLanded),
+        lowWarnPlayed: Boolean(h.lowWarnPlayed),
+      },
+      builder: {
+        initialized: Boolean(b.initialized),
+        siteId: b.siteId,
+        activeTier: Number(b.activeTier) || 1,
+        cols: b.cols,
+        rows: b.rows,
+        craters: Array.isArray(b.craters) ? cloneJSON(b.craters) : [],
+        landerCol: b.landerCol,
+        landerRow: b.landerRow,
+        podCol: b.podCol,
+        podRow: b.podRow,
+        zoomAnim: b.zoomAnim,
+        camera: cloneJSON(b.camera),
+        speed: b.speed,
+        paused: Boolean(b.paused),
+        solarHours: b.solarHours,
+        solarFactor: b.solarFactor,
+        dustEfficiency: b.dustEfficiency,
+        isNight: Boolean(b.isNight),
+        revealed: b.revealed ? Array.from(b.revealed) : null,
+        prepped: Array.isArray(b.tiles) ? b.tiles.map((t) => (t && t.isPrepped ? 1 : 0)) : null,
+        sitePrepJobs: Array.isArray(b.sitePrepJobs) ? cloneJSON(b.sitePrepJobs) : [],
+        revealedCount: b.revealedCount,
+        wreckageScannedCount: b.wreckageScannedCount,
+        anomalies: cloneJSON(b.anomalies),
+        surveyBot: {
+          ...cloneJSON(b.surveyBot),
+          tracks: Array.isArray(b.surveyBot.tracks)
+            ? cloneJSON(b.surveyBot.tracks.slice(-80))
+            : [],
+        },
+        cargoRover: {
+          ...cloneJSON(b.cargoRover),
+          tracks: Array.isArray(b.cargoRover && b.cargoRover.tracks)
+            ? cloneJSON(b.cargoRover.tracks.slice(-80))
+            : [],
+        },
+        repairBot: {
+          ...cloneJSON(b.repairBot),
+          tracks: Array.isArray(b.repairBot && b.repairBot.tracks)
+            ? cloneJSON(b.repairBot.tracks.slice(-80))
+            : [],
+        },
+        roads: Array.isArray(b.roads) ? cloneJSON(b.roads) : [],
+        supplyPods: Array.isArray(b.supplyPods) ? cloneJSON(b.supplyPods) : [],
+        podMarkers: Array.isArray(b.podMarkers) ? cloneJSON(b.podMarkers) : [],
+        inventory: cloneJSON(b.inventory),
+        resources: cloneJSON(b.resources),
+        lifeSupport: cloneJSON(b.lifeSupport),
+        structures: cloneJSON(b.structures),
+        resupply: cloneJSON(b.resupply),
+        solarFlare: cloneJSON(b.solarFlare),
+        milestones: cloneJSON(b.milestones),
+        roverUpgradeTier: Number(b.roverUpgradeTier) || 0,
+        marsProgram: b.marsProgram ? cloneJSON(b.marsProgram) : null,
+      },
+    };
+  }
+
+  function hydrate(rawData, options) {
+    const opts = options || {};
+    const checked = validateSaveData(rawData);
+    if (!checked) return false;
+    const { data, site } = checked;
+
+    GameState.selectedSiteId = site.id;
+    GameState.committedSite = site;
+    GameState.metSeconds = Math.max(0, Number(data.metSeconds) || 0);
+    GameState.rocketsChartered = Math.max(0, Number(data.rocketsChartered) || 0);
+    GameState.runRecorded = Boolean(data.runRecorded);
+
+    // Hydrate Phase 2 (PROLOGUE)
+    if (data.prologue) {
+      const p = GameState.prologue;
+      if (data.prologue.astronaut) {
+        Object.assign(p.astronaut, data.prologue.astronaut);
+      }
+      p.objects = Array.isArray(data.prologue.objects) ? cloneJSON(data.prologue.objects) : [];
+      if (Array.isArray(data.prologue.debrisFields) && data.prologue.debrisFields.length > 0) {
+        p.debrisFields = cloneJSON(data.prologue.debrisFields);
+      } else if (data.prologue.debris) {
+        p.debrisFields = [cloneJSON(data.prologue.debris)];
+      } else {
+        p.debrisFields = [];
+      }
+      p.debris = p.debrisFields.find((d) => !d.scavenged) || p.debrisFields[0] || null;
+      p.activeDebrisId = null;
+      p.pendingDebrisId = null;
+      p.salvageBonus = Object.assign(
+        { botParts: 0, regolith: 0, ice: 0 },
+        data.prologue.salvageBonus || {}
+      );
+      p.salvageAppliedToBuilder = Boolean(data.prologue.salvageAppliedToBuilder);
+      p.hasTransceiver = Boolean(data.prologue.hasTransceiver);
+      p.scavengingDebris = false;
+      p.pendingDebris = false;
+      p.activeRepairId = null;
+      p.pendingRepairId = null;
+      p.hoverObjectId = null;
+      p.footprints = Array.isArray(data.prologue.footprints) ? cloneJSON(data.prologue.footprints) : [];
+      p.sparks = [];
+      p.allRestored = Boolean(data.prologue.allRestored);
+      p.lowWarnPlayed = Boolean(data.prologue.lowWarnPlayed);
+      p.blueprintsRecovered = Boolean(data.prologue.blueprintsRecovered);
+    }
+
+    // Hydrate Phase 3A (MANIFEST)
+    if (data.manifest) {
+      GameState.manifest.returnPhase =
+        data.manifest.returnPhase === 'BASE_BUILDER' ? 'BASE_BUILDER' : 'HUNKER_DOWN';
+      GameState.manifest.precisionMode =
+        data.manifest.precisionMode === 'precision' ? 'precision' : 'standard';
+      CARGO_CATALOG.forEach((item) => {
+        GameState.manifest.quantities[item.id] = Math.max(
+          0,
+          Number(data.manifest.quantities && data.manifest.quantities[item.id]) || 0
+        );
+      });
+      GameState.manifest.lockedPayload = data.manifest.lockedPayload
+        ? cloneJSON(data.manifest.lockedPayload)
+        : null;
+    }
+
+    // Hydrate Phase 3B (HUNKER_DOWN)
+    if (data.hunker) {
+      const h = GameState.hunker;
+      Object.assign(h, cloneJSON(data.hunker));
+      h.switches = Object.assign(
+        { heater: 'HIGH', comms: 'ACTIVE', scrubber: 'NORMAL' },
+        data.hunker.switches || {}
+      );
+      h.beaconX = typeof data.hunker.beaconX === 'number' ? data.hunker.beaconX : null;
+      h.beaconY = typeof data.hunker.beaconY === 'number' ? data.hunker.beaconY : null;
+      if (
+        data.hunker.beaconSpot &&
+        typeof data.hunker.beaconSpot.x === 'number' &&
+        typeof data.hunker.beaconSpot.y === 'number'
+      ) {
+        h.beaconSpot = { x: data.hunker.beaconSpot.x, y: data.hunker.beaconSpot.y };
+      } else if (h.beaconPlaced && h.beaconX !== null && h.beaconY !== null) {
+        h.beaconSpot = { x: h.beaconX, y: h.beaconY };
+      }
+      h.beaconAimMode = false;
+      h.failCause = null;
+      h.failHeadline = '';
+      h.failReason = '';
+    }
+
+    // Hydrate Phase 4 (BASE_BUILDER)
+    if (data.builder) {
+      const b = GameState.builder;
+      const sb = data.builder;
+      b.initialized = Boolean(sb.initialized);
+      b.siteId = sb.siteId || site.id;
+      b.activeTier = Math.max(1, Math.min(5, Math.floor(Number(sb.activeTier) || 1)));
+      b.cols = sb.cols || 60;
+      b.rows = sb.rows || 60;
+      b.landerCol = typeof sb.landerCol === 'number' ? sb.landerCol : 30;
+      b.landerRow = typeof sb.landerRow === 'number' ? sb.landerRow : 30;
+      b.podCol = typeof sb.podCol === 'number' ? sb.podCol : 29;
+      b.podRow = typeof sb.podRow === 'number' ? sb.podRow : 30;
+      b.craters = Array.isArray(sb.craters) ? cloneJSON(sb.craters) : [];
+      b.zoomAnim = typeof sb.zoomAnim === 'number' ? sb.zoomAnim : 1;
+      if (sb.camera) Object.assign(b.camera, sb.camera);
+      b.speed = sb.speed || 1;
+      b.paused = Boolean(sb.paused);
+      b.solarHours = typeof sb.solarHours === 'number' ? sb.solarHours : 14;
+      b.solarFactor = typeof sb.solarFactor === 'number' ? sb.solarFactor : 0.88;
+      b.dustEfficiency = typeof sb.dustEfficiency === 'number' ? sb.dustEfficiency : 0.92;
+      b.isNight = Boolean(sb.isNight);
+      b.selectedTool = null;
+      b.hoverTile = null;
+
+      const totalTiles = b.cols * b.rows;
+      b.revealed =
+        Array.isArray(sb.revealed) && sb.revealed.length === totalTiles
+          ? Uint8Array.from(sb.revealed)
+          : new Uint8Array(totalTiles);
+      b.tiles =
+        Array.isArray(sb.prepped) && sb.prepped.length === totalTiles
+          ? sb.prepped.map((v) => ({ isPrepped: Boolean(v) }))
+          : Array.from({ length: totalTiles }, () => ({ isPrepped: false }));
+      b.sitePrepJobs = Array.isArray(sb.sitePrepJobs)
+        ? sb.sitePrepJobs
+            .filter((j) => j && typeof j.col === 'number' && typeof j.row === 'number')
+            .map((j) => ({
+              col: j.col,
+              row: j.row,
+              progress: Math.max(0, Math.min(1, Number(j.progress) || 0)),
+              duration: Number(j.duration) || 4.0,
+            }))
+        : [];
+      b.selectedTile = null;
+      b.revealedCount = Number(sb.revealedCount) || 0;
+      b.wreckageScannedCount = Number(sb.wreckageScannedCount) || 0;
+      b.anomalies = Array.isArray(sb.anomalies) ? cloneJSON(sb.anomalies) : [];
+
+      if (sb.surveyBot) {
+        Object.assign(b.surveyBot, cloneJSON(sb.surveyBot));
+        b.surveyBot.radiationFault = Boolean(b.surveyBot.radiationFault);
+        b.surveyBot.faultRepairing = Boolean(b.surveyBot.faultRepairing);
+        b.surveyBot.faultRepairProgress = Number(b.surveyBot.faultRepairProgress) || 0;
+        b.surveyBot.rechargeDuration = Number(b.surveyBot.rechargeDuration) || 25;
+        b.surveyBot.rechargeRemaining = Number(b.surveyBot.rechargeRemaining) || 0;
+        b.surveyBot.haulPodId = sb.surveyBot.haulPodId || null;
+        b.surveyBot.carryingPod = sb.surveyBot.carryingPod ? cloneJSON(sb.surveyBot.carryingPod) : null;
+        b.surveyBot.loadProgress = Number(sb.surveyBot.loadProgress) || 0;
+        b.surveyBot.needsRechargeAfterReturn = Boolean(sb.surveyBot.needsRechargeAfterReturn);
+      }
+
+      if (sb.cargoRover) {
+        Object.assign(b.cargoRover, cloneJSON(sb.cargoRover));
+        b.cargoRover.unlocked = Boolean(b.cargoRover.unlocked);
+        b.cargoRover.radiationFault = Boolean(b.cargoRover.radiationFault);
+        b.cargoRover.faultRepairing = Boolean(b.cargoRover.faultRepairing);
+        b.cargoRover.faultRepairProgress = Number(b.cargoRover.faultRepairProgress) || 0;
+      } else {
+        b.cargoRover.unlocked = false;
+        b.cargoRover.count = 0;
+        b.cargoRover.state = 'IDLE';
+        b.cargoRover.haulPodId = null;
+        b.cargoRover.carryingPod = null;
+      }
+
+      if (sb.repairBot && typeof sb.repairBot === 'object') {
+        Object.assign(b.repairBot, cloneJSON(sb.repairBot));
+        b.repairBot.active = Boolean(b.repairBot.active);
+        b.repairBot.state = sb.repairBot.state || 'STANDBY';
+        b.repairBot.targetStructId = sb.repairBot.targetStructId || null;
+        b.repairBot.targetCol = typeof sb.repairBot.targetCol === 'number' ? sb.repairBot.targetCol : null;
+        b.repairBot.targetRow = typeof sb.repairBot.targetRow === 'number' ? sb.repairBot.targetRow : null;
+        b.repairBot.repairProgress = Number(b.repairBot.repairProgress) || 0;
+        b.repairBot.repairDuration = Number(b.repairBot.repairDuration) || 2.5;
+        b.repairBot.onRoad = Boolean(sb.repairBot.onRoad);
+        b.repairBot.tracks = Array.isArray(sb.repairBot.tracks) ? sb.repairBot.tracks.slice(-80) : [];
+      } else {
+        b.repairBot = {
+          active: false,
+          x: 0,
+          y: 0,
+          col: b.landerCol,
+          row: b.landerRow,
+          facing: 0,
+          targetCol: null,
+          targetRow: null,
+          targetStructId: null,
+          state: 'STANDBY',
+          repairProgress: 0,
+          repairDuration: 2.5,
+          onRoad: false,
+          tracks: [],
+        };
+      }
+
+      b.roads = Array.isArray(sb.roads) ? cloneJSON(sb.roads) : [];
+      b.supplyPods = Array.isArray(sb.supplyPods) ? cloneJSON(sb.supplyPods) : [];
+      b.podMarkers = Array.isArray(sb.podMarkers) ? cloneJSON(sb.podMarkers) : [];
+
+      if (sb.inventory) {
+        Object.assign(b.inventory, cloneJSON(sb.inventory));
+        b.inventory.cargoRovers = Number(b.inventory.cargoRovers) || 0;
+      }
+      if (sb.resources) {
+        Object.assign(b.resources, cloneJSON(sb.resources));
+        if (typeof b.resources.ice !== 'number' || Number.isNaN(b.resources.ice)) {
+          b.resources.ice = 20.0;
+        }
+        if (typeof b.resources.icePerHr !== 'number' || Number.isNaN(b.resources.icePerHr)) {
+          b.resources.icePerHr = 0.0;
+        }
+      }
+      if (sb.lifeSupport) Object.assign(b.lifeSupport, cloneJSON(sb.lifeSupport));
+
+      b.structures = Array.isArray(sb.structures)
+        ? cloneJSON(sb.structures).map((s) => {
+            if (!s || s.isLandmark) return s;
+            if (
+              WEARABLE_STRUCT_TYPES.includes(s.type) &&
+              (typeof s.condition !== 'number' || Number.isNaN(s.condition))
+            ) {
+              return { ...s, condition: 100 };
+            }
+            return s;
+          })
+        : [];
+      b.structures.forEach((s) => {
+        if (s && (s.type === 'landing_pad' || s.type === 'launch_complex')) {
+          const idx = s.row * b.cols + s.col;
+          if (b.tiles[idx]) b.tiles[idx].isPrepped = true;
+        }
+      });
+
+      b.roverUpgradeTier = Number(sb.roverUpgradeTier) || 0;
+      b.marsProgram = Object.assign(
+        {
+          stage: 0,
+          fuelLoaded: 0,
+          fuelingActive: false,
+          launching: false,
+          launchAnim: 0,
+          launched: false,
+          launchedAtMet: 0,
+        },
+        sb.marsProgram && typeof sb.marsProgram === 'object' ? cloneJSON(sb.marsProgram) : {}
+      );
+      if (b.marsProgram.launching) {
+        b.marsProgram.launching = false;
+        b.marsProgram.launchAnim = 0;
+      }
+      b.selectedStructureId = null;
+      b.ripples = [];
+      if (sb.resupply) Object.assign(b.resupply, cloneJSON(sb.resupply));
+
+      if (sb.solarFlare) {
+        Object.assign(b.solarFlare, cloneJSON(sb.solarFlare));
+        b.solarFlare.flaresSurvived = Number(b.solarFlare.flaresSurvived) || 0;
+        b.solarFlare.intensityLevel =
+          Number(b.solarFlare.intensityLevel) || 1 + b.solarFlare.flaresSurvived * 0.22;
+      } else {
+        b.solarFlare = {
+          state: 'CLEAR',
+          phase4ElapsedSec: 0,
+          nextFlareInSec: 180 + Math.random() * 60,
+          phaseRemainingSec: 0,
+          phaseDurationSec: 0,
+          warningDurationSec: 30,
+          stormDurationSec: 25,
+          safeModeEnabled: false,
+          surgeApplied: false,
+          damagedCount: 0,
+          flareCount: 0,
+          flaresSurvived: 0,
+          intensityLevel: 1.0,
+          audioCueTimer: 0,
+        };
+      }
+
+      const defaultMilestones = {
+        completed: [],
+        awards: [],
+        unseenCount: 0,
+        tier1PositiveHours: 0,
+        tier2ClosedLoopHours: 0,
+        commsRelayUnlocked: false,
+        gridExpanded: b.cols >= 30 && b.rows >= 30,
+        fastChargeUnlocked: b.cols >= 30 && b.rows >= 30,
+        maintenanceBayUnlocked: false,
+      };
+      if (sb.milestones && typeof sb.milestones === 'object') {
+        const completedArr = Array.isArray(sb.milestones.completed)
+          ? sb.milestones.completed.slice()
+          : [];
+        const expandedNow = Boolean(sb.milestones.gridExpanded) || (b.cols >= 30 && b.rows >= 30);
+        b.milestones = {
+          ...defaultMilestones,
+          ...cloneJSON(sb.milestones),
+          completed: completedArr,
+          awards: Array.isArray(sb.milestones.awards) ? sb.milestones.awards.slice() : [],
+          unseenCount: Number(sb.milestones.unseenCount) || 0,
+          tier1PositiveHours: Number(sb.milestones.tier1PositiveHours) || 0,
+          tier2ClosedLoopHours: Number(sb.milestones.tier2ClosedLoopHours) || 0,
+          commsRelayUnlocked:
+            Boolean(sb.milestones.commsRelayUnlocked) || completedArr.includes('tier2'),
+          gridExpanded: expandedNow,
+          fastChargeUnlocked:
+            Boolean(sb.milestones.fastChargeUnlocked) ||
+            completedArr.includes('tier3') ||
+            expandedNow,
+          maintenanceBayUnlocked:
+            Boolean(sb.milestones.maintenanceBayUnlocked) || completedArr.includes('tier4'),
+        };
+      } else {
+        b.milestones = defaultMilestones;
+      }
+    }
+
+    if (opts.syncAutosave) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      } catch {
+        // Non-fatal if quota is tight
+      }
+    }
+
+    if (handlers.onBeforePhaseResume) {
+      handlers.onBeforePhaseResume(GameState.builder.initialized);
+    }
+
+    const prevPhase = GameState.phase;
+    GameState.phase = data.phase;
+    GameState.orbit.transitionFlash = 0.85;
+    AudioFX.playCommit();
+    GameState.emit('PHASE_CHANGED', { from: prevPhase, to: data.phase, resumed: true });
+
+    const phaseLabel = (PHASE_META[data.phase] && PHASE_META[data.phase].short) || data.phase;
+    const sourceLabel = opts.sourceLabel || 'Autosave';
+    console.info(
+      `[REGOLITH LOAD] Restored ${site.code} (${phaseLabel}, MET ${formatSaveMet(data.metSeconds)}) from ${sourceLabel}`
+    );
+    GameState.showToast(
+      `TELEMETRY RESTORED · ${sourceLabel.toUpperCase()}`,
+      `Resumed ${site.code} ${site.name} (${phaseLabel}). Auto-save active every 20s.`,
+      'emerald',
+      5.0
+    );
+    if (handlers.resetAutoSaveTimer) handlers.resetAutoSaveTimer();
+    if (handlers.onAfterPhaseResume) handlers.onAfterPhaseResume();
+    return true;
+  }
+
+  /* -----------------------------------------------------------------
+     ACTIVE AUTOSAVE SLOT (BACKWARDS-COMPATIBLE API)
+     ----------------------------------------------------------------- */
+  function save(reason) {
+    if (!canSaveCurrentRun()) return false;
+    try {
+      const payload = serialize();
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      lastSavedAtMs = performance.now();
+      if (handlers.resetAutoSaveTimer) handlers.resetAutoSaveTimer();
+      const site = GameState.committedSite || LANDING_ZONES[0];
+      const phaseLabel =
+        (PHASE_META[payload.phase] && PHASE_META[payload.phase].short) || payload.phase;
+      console.info(
+        `[REGOLITH SAVE:${reason || 'manual'}] Stored ${site.code} (${phaseLabel}, MET ${formatSaveMet(payload.metSeconds)}) -> localStorage["${STORAGE_KEY}"]`
+      );
+      GameState.emit('SAVE_UPDATED', { action: 'save', reason: reason || 'manual' });
+      return true;
+    } catch (err) {
+      console.warn('[REGOLITH SAVE] Failed to write localStorage:', err);
+      return false;
+    }
+  }
+
+  function load() {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const checked = validateSaveData(JSON.parse(raw));
+      return checked ? checked.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function hasSave() {
+    return Boolean(load());
+  }
+
+  function clear() {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+      GameState.emit('SAVE_UPDATED', { action: 'clear' });
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function resume() {
+    const data = load();
+    if (!data) return false;
+    return hydrate(data, { sourceLabel: 'Autosave', syncAutosave: false });
+  }
+
+  /* -----------------------------------------------------------------
+     NAMED MULTI-SLOT SAVE MANAGER (CAMPAIGNS & DEV PHASE SNAPSHOTS)
+     ----------------------------------------------------------------- */
+  function readSlotIndex() {
+    try {
+      const raw = window.localStorage.getItem(SLOT_INDEX_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeSlotIndex(list) {
+    window.localStorage.setItem(SLOT_INDEX_KEY, JSON.stringify(list));
+  }
+
+  function sanitizeSlotId(rawId) {
+    return String(rawId || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .slice(0, 48);
+  }
+
+  function buildSlotMeta(id, label, data) {
+    const site = LANDING_ZONES.find((z) => z.id === data.committedSiteId) || LANDING_ZONES[0];
+    const phaseLabel = (PHASE_META[data.phase] && PHASE_META[data.phase].short) || data.phase;
+    const defaultLabel = `${site.code} · ${phaseLabel} · ${formatSaveMet(data.metSeconds)}`;
+    return {
+      id,
+      label: (label && String(label).trim()) || defaultLabel,
+      siteId: site.id,
+      siteCode: site.code,
+      siteName: site.name,
+      difficulty: site.difficulty,
+      phase: data.phase,
+      phaseLabel,
+      metSeconds: Math.max(0, Number(data.metSeconds) || 0),
+      metLabel: formatSaveMet(data.metSeconds),
+      tier: data.builder ? Number(data.builder.activeTier) || 1 : 0,
+      colonists:
+        data.builder && data.builder.resources
+          ? Number(data.builder.resources.colonists) || 1
+          : 1,
+      savedAtISO: data.savedAtISO || new Date().toISOString(),
+    };
+  }
+
+  function listSlots() {
+    return readSlotIndex().sort((a, b) =>
+      String(b.savedAtISO || '').localeCompare(String(a.savedAtISO || ''))
+    );
+  }
+
+  function saveToSlot(slotId, label) {
+    if (!canSaveCurrentRun()) return null;
+    try {
+      const payload = serialize();
+      const id = sanitizeSlotId(slotId) || `slot_${Date.now()}`;
+      const meta = buildSlotMeta(id, label, payload);
+      window.localStorage.setItem(`${SLOT_KEY_PREFIX}${id}`, JSON.stringify(payload));
+      const index = readSlotIndex().filter((s) => s && s.id !== id);
+      index.unshift(meta);
+      writeSlotIndex(index);
+      GameState.emit('SAVE_UPDATED', { action: 'slot-save', slot: meta });
+      console.info(`[REGOLITH SLOT] Saved "${meta.label}" -> slot "${id}"`);
+      return meta;
+    } catch (err) {
+      console.warn('[REGOLITH SLOT] Failed to save slot:', err);
+      return null;
+    }
+  }
+
+  function readSlotData(slotId) {
+    try {
+      const id = sanitizeSlotId(slotId);
+      if (!id) return null;
+      const raw = window.localStorage.getItem(`${SLOT_KEY_PREFIX}${id}`);
+      if (!raw) return null;
+      const checked = validateSaveData(JSON.parse(raw));
+      return checked ? checked.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function loadSlot(slotId) {
+    const id = sanitizeSlotId(slotId);
+    const data = readSlotData(id);
+    if (!data) return false;
+    const meta = readSlotIndex().find((s) => s && s.id === id);
+    return hydrate(data, {
+      sourceLabel: (meta && meta.label) || `Slot ${id}`,
+      syncAutosave: true,
+    });
+  }
+
+  function deleteSlot(slotId) {
+    try {
+      const id = sanitizeSlotId(slotId);
+      if (!id) return false;
+      window.localStorage.removeItem(`${SLOT_KEY_PREFIX}${id}`);
+      const next = readSlotIndex().filter((s) => s && s.id !== id);
+      writeSlotIndex(next);
+      GameState.emit('SAVE_UPDATED', { action: 'slot-delete', slotId: id });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /* -----------------------------------------------------------------
+     JSON FILE EXPORT & IMPORT (DEV PHASE ARCHIVES & CROSS-DEVICE SYNC)
+     ----------------------------------------------------------------- */
+  function exportJSON(slotId) {
+    const data = slotId
+      ? readSlotData(slotId)
+      : canSaveCurrentRun()
+        ? serialize()
+        : load();
+    if (!data) {
+      console.warn('[REGOLITH EXPORT] No active mission or slot found to export.');
+      return false;
+    }
+
+    const site = LANDING_ZONES.find((z) => z.id === data.committedSiteId) || LANDING_ZONES[0];
+    const metSlug = formatSaveMet(data.metSeconds).replace(/[:.+]/g, '-');
+    const slug = slotId
+      ? sanitizeSlotId(slotId)
+      : `${site.code}-${data.phase}-${metSlug}`.toLowerCase();
+    const filename = `regolith-${slug}.json`;
+
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    console.info(`[REGOLITH EXPORT] Downloaded ${filename}`);
+    return filename;
+  }
+
+  function importJSON(rawText, options) {
+    const opts = options || {};
+    try {
+      const parsed = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;
+      const checked = validateSaveData(parsed);
+      if (!checked) {
+        console.warn('[REGOLITH IMPORT] Invalid or incompatible save file.');
+        return false;
+      }
+      if (opts.slotId || opts.saveAsSlot) {
+        const id = sanitizeSlotId(opts.slotId) || `import_${Date.now()}`;
+        const meta = buildSlotMeta(id, opts.label, checked.data);
+        window.localStorage.setItem(`${SLOT_KEY_PREFIX}${id}`, JSON.stringify(checked.data));
+        const index = readSlotIndex().filter((s) => s && s.id !== id);
+        index.unshift(meta);
+        writeSlotIndex(index);
+        GameState.emit('SAVE_UPDATED', { action: 'slot-import', slot: meta });
+      }
+      if (opts.loadNow === false) return true;
+      return hydrate(checked.data, {
+        sourceLabel: opts.label || 'JSON Import',
+        syncAutosave: true,
+      });
+    } catch (err) {
+      console.warn('[REGOLITH IMPORT] Failed to parse JSON:', err);
+      return false;
+    }
+  }
+
+  function promptImportJSON(options) {
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json,application/json';
+      input.onchange = () => {
+        const file = input.files && input.files[0];
+        if (!file) {
+          resolve(false);
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          const baseName = file.name.replace(/\.json$/i, '');
+          const ok = importJSON(String(reader.result || ''), {
+            saveAsSlot: true,
+            label: baseName,
+            ...(options || {}),
+          });
+          resolve(ok);
+        };
+        reader.onerror = () => resolve(false);
+        reader.readAsText(file);
+      };
+      input.click();
+    });
+  }
+
+  const api = {
+    STORAGE_KEY,
+    handlers,
+    canSaveCurrentRun,
+    hasSave,
+    save,
+    load,
+    clear,
+    resume,
+    listSlots,
+    saveToSlot,
+    loadSlot,
+    deleteSlot,
+    exportJSON,
+    importJSON,
+    promptImportJSON,
+    getLastSavedAt() {
+      return lastSavedAtMs;
+    },
+  };
+
+  if (typeof window !== 'undefined') {
+    window.RegolithSave = api;
+  }
+
+  return api;
+})();

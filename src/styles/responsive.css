@@ -1,0 +1,401 @@
+/* =====================================================================
+   CONSOLIDATED RESPONSIVE BREAKPOINTS (DESKTOP -> IPAD -> S24 -> LANDSCAPE)
+   ===================================================================== */
+
+@media (max-width: 1366px) {
+  .hud-bar { padding: 0 10px; gap: 8px; }
+  .hud-zone { gap: 8px; flex-shrink: 1; }
+  .mission-title { font-size: 13.5px; letter-spacing: 0.06em; }
+  .mission-subtitle, .phase-pipeline { display: none; }
+  .phase-readout { gap: 5px; }
+  .phase-value { font-size: 11px; }
+  .met-block { gap: 5px; }
+  .met-value { font-size: 12px; }
+  .telemetry-cluster { gap: 8px; }
+  .hud-telemetry-metrics { gap: 6px; }
+  .telemetry-metric { gap: 4px; padding: 2px 4px; }
+  .telemetry-row { gap: 3px; }
+  .telemetry-num { font-size: 12px; }
+  .telemetry-unit { font-size: 9.5px; }
+  .telemetry-bar { width: 66px; height: 3.5px; }
+  .hud-action-controls { gap: 5px; }
+  .audio-btn, .hud-save-btn, .hud-load-btn, .hud-abort-btn { height: 30px; padding: 0 8px; font-size: 10px; }
+}
+
+@media (max-width: 1220px) {
+  .mission-title-sub, .mission-subtitle { display: none; }
+  .hud-center-cluster { gap: 8px; }
+  .hud-milestones-pill { margin-left: 6px; padding: 4px 8px; }
+}
+
+/* iPad & Narrow Tablet 2-Row HUD Wrap */
+@media (max-width: 1120px) {
+  :root { --hud-height: 76px; }
+
+  .hud-bar {
+    height: auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px 6px;
+    gap: 4px 10px;
+  }
+
+  .hud-zone { order: 1; gap: 8px; flex-shrink: 1; min-width: 0; }
+  .phase-readout .hud-label, .met-prefix { display: none; }
+  .met-block { order: 2; }
+  .telemetry-cluster { display: contents; }
+  .hud-action-controls { order: 3; margin-left: auto; gap: 5px; }
+  .hud-telemetry-metrics {
+    order: 4;
+    flex: 1 0 100%;
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+  }
+
+  .telemetry-metric { flex: 1 1 0; min-width: 0; padding: 2px 5px; }
+  .telemetry-text { width: 100%; }
+  .telemetry-bar { width: 100%; min-width: 0; height: 3.5px; }
+}
+
+@media (max-width: 1060px) {
+  :root { --inspector-width: 340px; }
+  .eva-hud-panel { width: 278px; }
+  .build-cat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 960px) {
+  .hud-solar-chip, .hud-speed-group { display: none; }
+  .mission-title { font-size: 13px; }
+  .audio-btn, .hud-save-btn, .hud-load-btn, .hud-abort-btn { height: 29px; padding: 0 7px; font-size: 9.5px; }
+  .map-nav-dock { right: 10px; }
+  .survey-bot-dock { left: 10px; }
+  .builder-alert-stack { max-width: calc(100vw - 24px); top: calc(var(--hud-height) + 10px); }
+  .builder-hypoxia-banner { min-width: 280px; }
+  .colony-panel { width: 242px; }
+  .resupply-panel { width: 236px; }
+}
+
+@media (max-width: 820px) {
+  .hud-bar { padding: 5px 8px 6px; gap: 4px 8px; }
+
+  .hud-zone,
+  .hud-center-cluster,
+  .telemetry-cluster {
+    display: contents;
+  }
+
+  /* Row 1: REGOLITH (left) · MET (center) · MENU (right) */
+  .mission-brand {
+    order: 1;
+  }
+
+  .met-block {
+    order: 2;
+    margin: 0 auto;
+  }
+
+  .hud-menu-wrap {
+    order: 3;
+  }
+
+  /* Force Row 1 line break on all portrait phone widths */
+  .hud-bar::after {
+    content: "";
+    order: 3;
+    flex: 1 0 100%;
+    height: 0;
+  }
+
+  /* Row 2 (visible in Base Builder): Milestones, Comms & Solar Chip */
+  .hud-milestones-pill {
+    order: 4;
+  }
+
+  #btn-builder-comms {
+    margin-right: auto;
+  }
+
+  .hud-solar-chip {
+    order: 5;
+  }
+
+  /* Bottom Row: PWR, O2, FOOD & mobile Pause/Speed buttons */
+  .hud-telemetry-metrics {
+    order: 10;
+    flex: 1 0 100%;
+    width: 100%;
+  }
+  .orbit-header-cue, .eva-site-chip { display: none; }
+  .telemetry-bar { height: 3px; }
+
+  .inspector-panel { top: auto; left: 10px; right: 10px; bottom: max(10px, env(safe-area-inset-bottom)); width: auto; max-height: 54dvh; }
+  .orbit-controls { top: calc(var(--hud-height) + 10px); bottom: auto; left: 10px; }
+  .eva-hud-panel { top: calc(var(--hud-height) + 10px); left: 10px; width: 244px; }
+  .eva-top-right { top: calc(var(--hud-height) + 10px); right: 10px; }
+
+  .capacity-grid, .committed-grid { grid-template-columns: 1fr; }
+  .cargo-row { grid-template-columns: 1fr; gap: 10px; }
+  .cargo-specs { text-align: left; flex-direction: row; gap: 12px; }
+  .pipeline-roadmap { grid-template-columns: repeat(2, 1fr); }
+
+  .hunker-left-panel { top: calc(var(--hud-height) + 62px); left: 10px; width: min(260px, calc(100vw - 20px)); }
+  .hunker-countdown-banner { top: calc(var(--hud-height) + 10px); padding: 8px 14px; gap: 12px; }
+  .countdown-clock { font-size: 18px; }
+  .lander-console { top: auto; left: 12px; right: 12px; bottom: 12px; width: auto; }
+
+  /* 50% transparency on Cursor box & Landing Zone drawer so N/S compass headings show through */
+  .orbit-controls .coord-readout {
+    background: rgba(14, 19, 27, 0.5);
+    backdrop-filter: none;
+  }
+
+  /* Hide the bottom-orbit button row if 86'ing Reset Orbit & Mission Archive */
+  .orbit-controls .viewport-toolbar {
+    display: none;
+  }
+
+  .inspector-panel {
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    width: auto;
+    max-height: 54dvh;
+    background: rgba(14, 19, 27, 0.5);
+    backdrop-filter: none;
+  }
+
+  .inspector-section,
+  .inspector-body {
+    background: transparent;
+  }
+
+  .site-option,
+  .env-cell {
+    background: rgba(14, 19, 27, 0.45);
+  }
+
+  .inspector-footer {
+    background: rgba(14, 19, 27, 0.96);
+    backdrop-filter: blur(10px);
+  }
+}
+
+/* Mobile & Small Tablet (< 768px) */
+@media (max-width: 767px) {
+  .hud-divider, .phase-readout, .hud-speed-dock { display: none; }
+  .hud-mobile-sim.is-sim-phase { display: inline-flex; }
+
+  .telemetry-metric { gap: 2px; padding: 2px 3px; }
+  .telemetry-text { gap: 2px; }
+  .telemetry-row { gap: 3px; }
+  .telemetry-row .hud-label { font-size: 8.5px; letter-spacing: 0.03em; }
+  .telemetry-num { font-size: 11px; }
+  .telemetry-unit { font-size: 8.5px; }
+  .telemetry-bar { min-width: 48px; height: 3px; }
+
+  .audio-btn, .hud-save-btn, .hud-load-btn, .hud-abort-btn { height: 26px; padding: 0 6px; font-size: 8.5px; }
+  .hud-mobile-btn { height: 26px; min-width: 30px; padding: 0 5px; font-size: 10px; }
+  .panel-toggle-btn { width: 32px; height: 32px; font-size: 16px; }
+  .panel-collapse-pill { min-height: 36px; padding: 5px 10px; font-size: 10px; }
+
+  .eva-hud-panel { top: calc(var(--hud-height) + 8px); left: 8px; width: min(272px, calc(100vw - 16px)); max-height: calc(100dvh - var(--hud-height) - 90px); overflow-y: auto; }
+  .eva-top-right { top: calc(var(--hud-height) + 8px); right: 8px; }
+
+  .colony-panel { top: calc(var(--hud-height) + 8px); left: 8px; width: min(268px, calc(100vw - 16px)); max-height: calc(100dvh - var(--hud-height) - 122px); overflow-y: auto; z-index: 27; }
+  .resupply-panel { top: calc(var(--hud-height) + 8px); right: 8px; width: min(264px, calc(100vw - 16px)); max-height: calc(100dvh - var(--hud-height) - 122px); overflow-y: auto; z-index: 27; }
+  .hunker-left-panel { top: calc(var(--hud-height) + 60px); left: 8px; width: min(264px, calc(100vw - 16px)); max-height: calc(100dvh - var(--hud-height) - 80px); overflow-y: auto; z-index: 27; }
+  .lander-console { left: 8px; right: 8px; bottom: 8px; max-height: 54vh; overflow-y: auto; z-index: 27; }
+  .hunker-countdown-banner { top: calc(var(--hud-height) + 8px); padding: 6px 12px; gap: 10px; }
+
+  .builder-alert-stack { top: calc(var(--hud-height) + 52px); max-width: calc(100vw - 16px); }
+  .eva-bottom-stack.is-builder-mode { top: calc(var(--hud-height) + 52px); width: calc(100vw - 20px); max-width: calc(100vw - 20px); }
+
+  .colony-mobile-feedback-row { display: flex; }
+  .builder-pause-banner { padding: 5px 10px; gap: 6px; }
+  .pause-banner-sub { display: none; }
+  .builder-hypoxia-banner, .builder-hypothermia-banner { min-width: 0; width: calc(100vw - 16px); padding: 8px 12px; gap: 10px; }
+  .builder-flare-banner { min-width: 0; width: calc(100vw - 16px); padding: 7px 10px; gap: 8px; flex-wrap: wrap; }
+  .flare-title, .hypoxia-title { font-size: 10.5px; }
+  .flare-sub, .hypoxia-sub { font-size: 10px; }
+  .flare-actions { width: 100%; justify-content: flex-end; }
+  .flare-action-btn { padding: 5px 8px; font-size: 9px; }
+  .hypoxia-timer { font-size: 12px; padding: 4px 7px; }
+
+  .build-cat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .precision-options { grid-template-columns: 1fr; }
+
+  .build-bar-shell { left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); transform: none; max-width: calc(100vw - 16px); }
+  .build-mode-banner { font-size: 9.5px; padding: 4px 8px; justify-content: space-between; width: 100%; }
+  .build-mode-banner .hud-label { display: none; }
+  .map-nav-dock { right: 8px; padding: 4px; gap: 3px; }
+  .map-nav-btn { min-width: 38px; height: 30px; }
+  .survey-bot-dock { left: 8px; }
+  .survey-pill-main { min-height: 36px; padding: 5px 9px; font-size: 9.5px; }
+
+  .comms-modal-body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .comms-memo-list {
+    flex: 0 0 auto;
+    border-right: none;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.15);
+    max-height: 120px;
+  }
+  .comms-memo-reader {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .comms-meta-grid { grid-template-columns: 1fr; }
+}
+
+/* S24 & Narrow Portrait Phones (<= 639px) */
+@media (max-width: 639px) {
+  :root { --hud-height: 118px; }
+
+  .hud-bar { padding: 5px 8px 6px; gap: 4px 6px; }
+  .hud-zone { gap: 6px; flex-wrap: wrap; }
+  .mission-title { font-size: 12px; letter-spacing: 0.06em; }
+  .met-value { font-size: 11px; letter-spacing: 0.03em; }
+  .hud-action-controls { gap: 4px; }
+  .hud-telemetry-metrics { gap: 4px; }
+
+  .milestones-hud-btn,
+  .hud-milestones-pill {
+    height: 26px;
+    margin-left: 0;
+    padding: 0 7px;
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+  }
+
+  /* Anchor MENU dropdown inward from right edge */
+  .hud-menu-dropdown {
+    left: auto;
+    right: 0;
+    min-width: 188px;
+    width: min(212px, calc(100vw - 16px));
+  }
+
+  .hud-menu-dropdown .hud-menu-item {
+    font-size: 10.5px;
+    padding: 8px 10px;
+    white-space: normal;
+  }
+
+  /* Constrain Builder Toast strictly inside portrait margins below corner pills */
+  .eva-bottom-stack.is-builder-mode {
+    left: 8px;
+    right: 8px;
+    transform: none;
+    width: auto;
+    max-width: calc(100vw - 16px);
+  }
+
+  /* Tighter Manifest / Stage Modal padding */
+  .stage-overlay { padding: 10px; }
+  .stage-card { max-height: calc(100dvh - var(--hud-height) - 20px); }
+  .stage-header, .stage-body, .stage-footer { padding: 12px 14px; }
+  .stage-title { font-size: 18px; }
+
+  /* Fit Survey Pill + Build/Upgrade + Deconstruct cleanly across bottom dock */
+  .build-bar-shell.is-dock-mode {
+    left: 6px;
+    right: 6px;
+    transform: none;
+    width: auto;
+    max-width: calc(100vw - 12px);
+  }
+
+  .bottom-dock-row {
+    width: 100%;
+    justify-content: space-between;
+    gap: 4px;
+    padding: 4px;
+  }
+
+  .survey-dock-anchor .survey-pill-main { padding: 6px 7px; font-size: 9.5px; }
+  .survey-dock-anchor .survey-pill-chevron { width: 24px; padding: 6px 4px; }
+  .build-dock-primary { padding: 7px 9px; gap: 5px; font-size: 9.5px; letter-spacing: 0.04em; }
+  .build-dock-demolish { padding: 7px 7px; font-size: 9px; letter-spacing: 0.03em; }
+  .build-dock-inspect { padding: 7px 7px; font-size: 9px; letter-spacing: 0.03em; }
+  /* Comms Modal mobile polish */
+  .comms-modal-backdrop { padding: 10px; }
+  .comms-modal-card { width: 100%; max-height: 88dvh; }
+  .comms-modal-header, .comms-modal-footer { padding: 10px 12px; }
+  .comms-memo-reader { padding: 12px 14px; }
+  .comms-footer-status { display: none; }
+  #btn-comms-ack { width: 100%; }
+}
+
+/* Mobile Landscape */
+@media (max-height: 550px) and (orientation: landscape) {
+  :root { --hud-height: 44px; }
+
+  .hud-bar { height: auto; flex-wrap: nowrap; padding: 0 8px; gap: 6px; }
+
+  .hud-zone,
+  .hud-center-cluster,
+  .telemetry-cluster {
+    display: flex;
+    order: 0;
+  }
+
+  .hud-bar::after {
+    content: none;
+  }
+
+  .mission-brand,
+  .met-block,
+  .hud-menu-wrap,
+  .hud-milestones-pill,
+  #btn-builder-comms,
+  .hud-solar-chip {
+    order: 0;
+    margin: 0;
+  }
+  .mission-subtitle, .mission-title-sub, .hud-divider, .phase-readout, .phase-pipeline, .met-prefix, .orbit-header-cue { display: none; }
+  .telemetry-cluster { display: flex; gap: 6px; }
+  .hud-telemetry-metrics { order: 0; flex: 0 1 auto; width: auto; padding-top: 0; border-top: none; gap: 5px; }
+  .hud-action-controls { order: 0; margin-left: 0; gap: 4px; }
+  .audio-btn, .hud-save-btn, .hud-load-btn, .hud-abort-btn { height: 26px; padding: 0 6px; font-size: 9px; }
+  .telemetry-bar { width: 48px; height: 3px; }
+
+  .orbit-controls { top: auto; bottom: max(8px, env(safe-area-inset-bottom)); left: 8px; max-width: calc(45vw - 16px); gap: 4px; }
+  .orbit-controls .coord-readout { display: none; }
+  .orbit-controls .viewport-toolbar { gap: 4px; flex-wrap: wrap; }
+  .orbit-controls .tool-btn { height: 28px; padding: 0 7px; font-size: 9.5px; }
+
+  .inspector-panel { top: calc(var(--hud-height) + 6px); right: 8px; bottom: max(6px, env(safe-area-inset-bottom)); left: auto; width: calc(55vw - 12px); max-height: calc(100dvh - var(--hud-height) - 12px); }
+  .inspector-section { padding: 8px 12px; }
+  .section-heading { margin-bottom: 6px; }
+  .section-title { font-size: 10px; }
+  .site-list { gap: 4px; }
+  .site-option { padding: 7px 10px; gap: 8px; }
+  .site-option-name { font-size: 12px; }
+  .site-option-meta { font-size: 10px; }
+  .inspector-body { padding: 10px 12px; gap: 10px; }
+  .site-detail-title { font-size: 15px; }
+  .site-detail-kicker { font-size: 10px; }
+  .env-grid { gap: 6px; }
+  .env-cell { padding: 6px 8px; }
+  .inspector-footer { padding: 8px 12px; gap: 4px; }
+  .commit-btn { height: 38px; font-size: 12.5px; }
+  .commit-footnote { font-size: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
+}

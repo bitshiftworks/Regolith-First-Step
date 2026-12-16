@@ -1,0 +1,6 @@
+{
+  "name": "Regolith: First Step",
+  "description": "Hard sci-fi lunar base-builder prototype featuring an orbital landing zone selector, procedural vector Moon, and NASA mission-control telemetry HUD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1585 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Regolith: First Step — Lunar Mission Operations</title>
+  <meta name="description"
+    content="Hard sci-fi lunar base-builder prototype featuring orbital site reconnaissance, surface EVA reboot prologue, and NASA mission-control telemetry." />
+  <meta property="og:title" content="Regolith: First Step" />
+  <meta property="og:description"
+    content="Hard sci-fi lunar base-builder prototype featuring orbital site reconnaissance, surface EVA prologue, and NASA mission-control telemetry." />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="/src/index.css" />
+
+  <meta name="theme-color" content="#0b1019" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Regolith" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+
+
+</head>
+
+<body>
+  <!-- ===================================================================
+         FULL-SCREEN PROCEDURAL HTML5 CANVAS (NON-ZERO STAGE CONTAINER)
+         =================================================================== -->
+  <div id="viewport-stage" class="viewport-stage">
+    <canvas id="viewport-canvas" aria-label="Lunar operations tactical viewport"></canvas>
+  </div>
+
+  <!-- ===================================================================
+         TOP MISSION-CONTROL HUD BAR
+         =================================================================== -->
+  <header class="hud-bar" role="banner">
+    <div class="hud-zone">
+      <div class="mission-brand">
+        <span class="mission-title">REGOLITH<span class="mission-title-sub">: FIRST STEP</span></span>
+        <span class="mission-subtitle">LUNAR OPS</span>
+      </div>
+
+      <span class="hud-divider" aria-hidden="true"></span>
+
+      <div class="phase-readout" aria-live="polite">
+        <span class="hud-label">Phase</span>
+        <span id="hud-phase-label" class="phase-value">ORBIT_SELECT</span>
+        <div id="hud-phase-pipeline" class="phase-pipeline" aria-hidden="true"></div>
+      </div>
+
+      <button id="btn-builder-milestones" class="milestones-hud-btn hud-milestones-pill is-hidden" type="button"
+        title="View Colony Milestones and Earned Awards">
+        <span id="milestones-btn-text">MILESTONES 0/4</span>
+        <span id="milestones-new-badge" class="milestone-dot-badge is-hidden">NEW</span>
+      </button>
+
+      <button id="btn-builder-comms" class="milestones-hud-btn hud-milestones-pill is-hidden" type="button"
+        title="View Terrodyne Corporate Memos & OOB Telemetry Dispatches">
+        <span id="comms-btn-text">COMMS 0/6</span>
+        <span id="comms-new-badge" class="milestone-dot-badge is-hidden">NEW</span>
+      </button>
+    </div>
+
+    <div class="hud-center-cluster">
+      <div class="met-block" aria-label="Mission Elapsed Time">
+        <span class="hud-label met-prefix">MET</span>
+        <span id="hud-met" class="met-value">T+00:00:00.0</span>
+      </div>
+
+      <div id="hud-solar-chip" class="hud-solar-chip is-hidden" aria-label="Lunar solar cycle">
+        <div class="hud-solar-row">
+          <span id="colony-solar-day" class="colony-solar-val">SOL 01 · 06:00</span>
+          <span id="colony-solar-phase" class="colony-solar-label">SOLAR DAY · 86%</span>
+        </div>
+        <div class="colony-solar-track">
+          <div id="colony-solar-bar" class="colony-solar-fill" style="width: 86%"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="telemetry-cluster">
+      <div class="hud-telemetry-metrics">
+        <div id="hud-power-metric" class="telemetry-metric" aria-label="Power telemetry">
+          <div class="telemetry-text">
+            <div class="telemetry-row">
+              <span id="hud-power-label" class="hud-label">PWR</span>
+              <span id="hud-power-val" class="telemetry-num">12.4</span>
+              <span id="hud-power-unit" class="telemetry-unit is-steady">/ 15.0 kW</span>
+            </div>
+            <div class="telemetry-bar">
+              <div id="hud-power-bar" class="telemetry-bar-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="hud-o2-metric" class="telemetry-metric" aria-label="Oxygen telemetry">
+          <div class="telemetry-text">
+            <div class="telemetry-row">
+              <span id="hud-o2-label" class="hud-label">O2</span>
+              <span id="hud-o2-val" class="telemetry-num">99.4%</span>
+              <span id="hud-o2-unit" class="telemetry-unit is-steady">168h</span>
+            </div>
+            <div class="telemetry-bar">
+              <div id="hud-o2-bar" class="telemetry-bar-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="hud-food-metric" class="telemetry-metric" aria-label="Food rations telemetry">
+          <div class="telemetry-text">
+            <div class="telemetry-row">
+              <span id="hud-food-label" class="hud-label">FOOD</span>
+              <span id="hud-food-val" class="telemetry-num">100%</span>
+              <span id="hud-food-unit" class="telemetry-unit is-steady">STBY</span>
+            </div>
+            <div class="telemetry-bar">
+              <div id="hud-food-bar" class="telemetry-bar-fill"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="hud-mobile-sim" class="hud-mobile-sim" role="group" aria-label="Mobile simulation controls">
+          <button id="btn-hud-mobile-pause" class="hud-mobile-btn" type="button" title="Pause / Resume simulation"
+            aria-label="Pause or resume simulation">
+            ⏸
+          </button>
+          <button id="btn-hud-mobile-speed" class="hud-mobile-btn" type="button" title="Cycle simulation speed"
+            aria-label="Cycle simulation speed">
+            1x
+          </button>
+        </div>
+      </div>
+
+      <div class="hud-menu-wrap">
+        <button id="btn-hud-menu" class="hud-menu-trigger" type="button" aria-expanded="false"
+          aria-controls="hud-menu-dropdown" title="Mission Menu (Save, Load, Audio, Archive, Abort)">
+          MENU ☰
+        </button>
+
+        <div id="hud-menu-dropdown" class="hud-menu-dropdown is-hidden" role="menu">
+          <button id="btn-audio-toggle" class="hud-menu-item audio-btn" type="button" aria-pressed="true"
+            role="menuitem">
+            AUDIO ON
+          </button>
+          <button id="btn-hud-fullscreen" class="hud-menu-item" type="button" role="menuitem">
+            FULLSCREEN: OFF
+          </button>
+          <button id="btn-hud-save" class="hud-menu-item hud-save-btn is-hidden" type="button" role="menuitem">
+            SAVE MISSION
+          </button>
+          <button id="btn-hud-slots" class="hud-menu-item" type="button">
+            SAVE SLOTS / JSON
+          </button>
+          <button id="btn-hud-load" class="hud-menu-item hud-load-btn is-hidden" type="button" role="menuitem">
+            LOAD SAVED COLONY
+          </button>
+          <button id="btn-builder-archive" class="hud-menu-item" type="button" role="menuitem">
+            MISSION ARCHIVE
+          </button>
+          <button id="btn-builder-feedback" class="hud-menu-item feedback-hud-btn" type="button" role="menuitem">
+            SEND FEEDBACK
+          </button>
+          <div class="hud-menu-sep" role="separator"></div>
+          <button id="btn-hud-abort" class="hud-menu-item hud-abort-btn is-hidden" type="button" role="menuitem">
+            ABORT / NEW RUN
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ===================================================================
+         PHASE 1 (ORBIT_SELECT): OVERLAY CONTROLS & SITE INSPECTOR
+         =================================================================== -->
+  <div id="orbit-ui">
+    <div class="orbit-header-cue">
+      <p class="orbit-kicker">PHASE 01 · ORBITAL RECONNAISSANCE</p>
+      <h1 class="orbit-heading">Select Lunar Landing Zone</h1>
+      <p class="orbit-hint">
+        Drag the globe to inspect the near and far hemispheres. Click a landing reticle or choose a candidate site to
+        review mission modifiers.
+      </p>
+    </div>
+
+    <div class="orbit-controls">
+      <div class="coord-readout mono" aria-live="off">
+        <span>CURSOR <strong id="cursor-coords">---° · ---°</strong></span>
+        <span>ORBIT ALT <strong>110.4 KM</strong></span>
+      </div>
+      <div class="viewport-toolbar">
+        <button id="btn-autorotate" class="tool-btn is-active is-hidden" type="button">
+          AUTO-SPIN: ON
+        </button>
+        <button id="btn-grid" class="tool-btn is-active is-hidden" type="button">
+          GRATICULE: ON
+        </button>
+        <button id="btn-reset-view" class="tool-btn is-hidden" type="button">
+          RESET ORBIT
+        </button>
+        <button id="btn-orbit-archive" class="tool-btn is-hidden" type="button">
+          MISSION ARCHIVE
+        </button>
+      </div>
+    </div>
+
+    <aside class="inspector-panel" aria-label="Landing zone reconnaissance panel">
+      <div id="orbit-resume-banner" class="orbit-resume-banner is-hidden" role="region"
+        aria-label="Resume saved lunar colony">
+        <div class="resume-top-row">
+          <span class="resume-kicker">● RESUME SAVED COLONY</span>
+          <span id="resume-phase-tag" class="resume-phase-tag">BASE BUILDER</span>
+        </div>
+        <h2 id="resume-site-title" class="resume-site-title">LZ-01 · South Pole Rim</h2>
+        <div id="resume-meta-row" class="resume-meta-row">
+          <span>MET <strong id="resume-met-val">T+00:00:00.0</strong></span>
+          <span id="resume-extra-val">CREW 1/1</span>
+        </div>
+        <button id="btn-resume-colony" class="resume-colony-btn" type="button">
+          RESUME SAVED COLONY
+        </button>
+      </div>
+
+      <div class="inspector-section">
+        <div class="section-heading">
+          <span class="section-title">Candidate Landing Zones</span>
+          <span class="hud-label">3 SURVEYED</span>
+        </div>
+        <div id="site-list" class="site-list" role="radiogroup" aria-label="Landing zones"></div>
+      </div>
+
+      <div id="inspector-body" class="inspector-body">
+        <!-- Dynamically populated on site selection -->
+      </div>
+
+      <div class="inspector-footer">
+        <button id="btn-commit-landing" class="commit-btn" type="button" disabled>
+          COMMIT TO LANDING
+        </button>
+        <div id="commit-footnote" class="commit-footnote">
+          Select a landing zone to unlock de-orbit authorization
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ===================================================================
+         PHASE 2 (PROLOGUE): SURFACE EVA HUD & MISSION LOG TOAST
+         =================================================================== -->
+  <div id="prologue-ui" class="is-hidden">
+    <button id="pill-eva-panel" class="panel-collapse-pill pill-eva is-hidden" type="button"
+      aria-label="Expand Site Reboot Checklist">
+      <span id="pill-eva-text">TASKS 0/3</span>
+      <span class="pill-expand-glyph" aria-hidden="true">+</span>
+    </button>
+
+    <aside id="eva-hud-panel" class="eva-hud-panel" aria-label="Precursor reboot objectives">
+      <div class="eva-panel-header">
+        <span class="eva-panel-title">Site Reboot Checklist</span>
+        <div class="panel-header-actions">
+          <span id="eva-progress-count" class="eva-counter">0 / 3 ONLINE</span>
+          <button id="btn-min-eva" class="panel-toggle-btn" type="button" title="Minimize checklist"
+            aria-label="Minimize Site Reboot Checklist">
+            −
+          </button>
+        </div>
+      </div>
+      <div id="eva-objective-list" class="eva-objectives">
+        <!-- Populated from Precursor Objects -->
+      </div>
+      <div class="eva-panel-footer">
+        <span id="eva-umbilical-status">Tap surface to move · Lander recharges suit</span>
+      </div>
+    </aside>
+
+    <div class="eva-top-right">
+      <div id="eva-site-chip" class="eva-site-chip">
+        <strong id="eva-site-name">LZ-01</strong>
+        <span id="eva-site-diff">STANDARD</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shared Mission Action & Telemetry Toast Stack -->
+  <div id="eva-bottom-stack" class="eva-bottom-stack">
+    <div id="contact-earth-wrap" class="contact-earth-wrap is-hidden">
+      <button id="btn-contact-earth" class="contact-earth-btn" type="button">
+        CONTACT EARTH FOR RESUPPLY
+      </button>
+    </div>
+
+    <div id="mission-toast" class="mission-toast" role="status" aria-live="polite">
+      <div class="toast-header">
+        <span id="toast-source" class="toast-source">MISSION LOG</span>
+        <span id="toast-time" class="toast-time">T+00:00:00</span>
+      </div>
+      <p id="toast-message" class="toast-message"></p>
+    </div>
+  </div>
+
+  <!-- ===================================================================
+         PHASE 3A (MANIFEST): EARTH SUPPLY ROCKET PACKING OVERLAY
+         =================================================================== -->
+  <section id="manifest-ui" class="stage-overlay is-hidden" aria-label="Earth Resupply Manifest Packer">
+    <div class="stage-card">
+      <div class="stage-header">
+        <div>
+          <span id="manifest-kicker" class="hud-label">PHASE 03 · EARTH SUPPLY ROCKET MANIFEST</span>
+          <h2 id="manifest-site-heading" class="stage-title">
+            Pack Initial Resupply Payload
+          </h2>
+        </div>
+        <span id="manifest-difficulty-tag" class="difficulty-label diff-standard">
+          STANDARD
+        </span>
+      </div>
+
+      <div class="stage-body">
+        <p id="manifest-brief" class="stage-lead">
+          Earth relay confirmed. Fairing capacity: <strong>650 kg</strong> /
+          <strong>7.5 m³</strong>. Allocate payload mass and descent guidance for initial
+          surface operations.
+        </p>
+
+        <div class="precision-toggle-box" role="radiogroup" aria-label="Landing precision profile">
+          <div class="precision-header">
+            <span class="hud-label">DESCENT GUIDANCE &amp; LANDING PRECISION</span>
+            <span id="precision-status-note" class="hud-label" style="color: var(--accent-cyan)">
+              650 KG MAX PAYLOAD
+            </span>
+          </div>
+          <div class="precision-options">
+            <button id="btn-precision-standard" class="precision-btn is-active" type="button" role="radio"
+              aria-checked="true">
+              <span class="precision-btn-title">
+                <span>STANDARD DROP</span>
+                <span class="precision-btn-cost">0 KG PENALTY</span>
+              </span>
+              <span id="precision-pad-badge" class="precision-pad-badge is-hidden">
+                LANDING PAD ONLINE — FREE GUIDED DROP
+              </span>
+              <span id="precision-std-desc" class="precision-btn-desc">
+                Pod lands on a random distant grid tile (plant a Landing Beacon in Hunker Down to tighten scatter).
+              </span>
+            </button>
+            <button id="btn-precision-exact" class="precision-btn" type="button" role="radio" aria-checked="false">
+              <span class="precision-btn-title">
+                <span>PRECISION DROP</span>
+                <span class="precision-btn-cost">−150 KG CAPACITY</span>
+              </span>
+              <span class="precision-btn-desc">
+                Extra propellant &amp; lidar guidance: pod lands directly beside the Lunar Lander.
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="capacity-grid">
+          <div id="mass-capacity-card" class="capacity-card">
+            <div class="capacity-top">
+              <span class="hud-label">Payload Mass Limit</span>
+              <span id="manifest-mass-val" class="capacity-num">0 / 650 kg</span>
+            </div>
+            <div class="capacity-track">
+              <div id="manifest-mass-bar" class="capacity-fill" style="width: 0%"></div>
+            </div>
+            <span id="manifest-mass-note" class="capacity-note">650 kg remaining</span>
+          </div>
+
+          <div id="vol-capacity-card" class="capacity-card">
+            <div class="capacity-top">
+              <span class="hud-label">Fairing Volume Limit</span>
+              <span id="manifest-vol-val" class="capacity-num">0.0 / 7.5 m³</span>
+            </div>
+            <div class="capacity-track">
+              <div id="manifest-vol-bar" class="capacity-fill" style="width: 0%"></div>
+            </div>
+            <span id="manifest-vol-note" class="capacity-note">7.5 m³ remaining</span>
+          </div>
+        </div>
+
+        <div id="manifest-cargo-list" class="cargo-list">
+          <!-- Populated from CARGO_CATALOG -->
+        </div>
+
+        <div id="manifest-advisory" class="manifest-advisory">
+          <span id="manifest-advisory-text">Select cargo modules to balance mass and volume.</span>
+          <button id="btn-manifest-clear" class="tool-btn" type="button">CLEAR ALL</button>
+        </div>
+
+        <div id="manifest-fd-advisory" class="manifest-fd-advisory is-hidden" role="status" aria-live="polite"></div>
+      </div>
+
+      <div class="stage-footer">
+        <div class="footer-actions">
+          <button id="btn-replay-prologue" class="secondary-btn is-hidden" type="button">
+            CANCEL / RETURN TO BASE
+          </button>
+        </div>
+        <button id="btn-lock-launch" class="primary-action-btn" type="button" disabled>
+          LOCK MANIFEST &amp; LAUNCH
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================
+         PHASE 3B (HUNKER_DOWN): 72-HOUR SURVIVAL COUNTDOWN & LANDER RATIONING
+         =================================================================== -->
+  <div id="hunker-ui" class="is-hidden">
+    <div class="hunker-countdown-banner" aria-live="polite">
+      <div class="countdown-readout">
+        <span class="hud-label">SUPPLY POD ETA</span>
+        <span id="hunker-countdown" class="countdown-clock">T-72:00</span>
+      </div>
+      <span class="hud-divider" aria-hidden="true"></span>
+      <div class="speed-group" role="group" aria-label="Simulation speed">
+        <button class="speed-btn is-active" data-speed="1" type="button">1x</button>
+        <button class="speed-btn" data-speed="2" type="button">2x</button>
+        <button class="speed-btn" data-speed="4" type="button">4x</button>
+      </div>
+    </div>
+
+    <div id="hunker-airlock-alert" class="hunker-airlock-alert is-hidden" role="alert">
+      <span class="airlock-alert-title">RETURN TO LANDER AIRLOCK</span>
+      <span id="hunker-airlock-suit" class="airlock-alert-sub">ON SUIT O2/PWR · TAP LANDER TO ENTER</span>
+    </div>
+
+    <button id="pill-hunker-left" class="panel-collapse-pill pill-hunker-left is-hidden" type="button"
+      aria-label="Expand Inbound Pod and EVA Ops">
+      <span id="pill-hunker-left-text">EVA OPS</span>
+      <span class="pill-expand-glyph" aria-hidden="true">+</span>
+    </button>
+
+    <aside id="hunker-left-panel" class="hunker-left-panel" aria-label="Inbound resupply payload and EVA ops">
+      <div class="hunker-left-header">
+        <span class="hud-label">INBOUND SUPPLY POD</span>
+        <button id="btn-min-hunker-left" class="panel-toggle-btn" type="button" title="Minimize EVA Ops panel"
+          aria-label="Minimize EVA Ops panel">
+          −
+        </button>
+      </div>
+      <div id="hunker-site-info" class="env-value">LZ-01 · South Pole Rim</div>
+      <div id="hunker-manifest-summary" class="manifest-mini-list"></div>
+
+      <div class="hunker-eva-section" aria-label="Optional EVA maintenance tasks">
+        <span class="hud-label">OPTIONAL EVA OPS (TAP GROUND TO MOVE)</span>
+        <button id="btn-hunker-task-dust" class="hunker-eva-task" type="button">
+          <span>
+            <span class="hunker-eva-task-name">BRUSH LANDER PANELS</span>
+            <span class="hunker-eva-task-sub">Clears solar regolith dust</span>
+          </span>
+          <span id="hunker-dust-stat" class="hunker-eva-task-stat">0% DUST</span>
+        </button>
+        <button id="btn-hunker-task-beacon" class="hunker-eva-task" type="button">
+          <span>
+            <span class="hunker-eva-task-name">PLANT LANDING BEACON</span>
+            <span class="hunker-eva-task-sub">Tightens incoming pod drop</span>
+          </span>
+          <span id="hunker-beacon-stat" class="hunker-eva-task-stat">UNPLACED</span>
+        </button>
+      </div>
+    </aside>
+
+    <button id="pill-hunker-console" class="panel-collapse-pill pill-hunker-console is-hidden" type="button"
+      aria-label="Expand Lander Life-Support Console">
+      <span id="pill-hunker-console-text">LANDER 100%</span>
+      <span class="pill-expand-glyph" aria-hidden="true">+</span>
+    </button>
+
+    <aside id="lander-console" class="lander-console" aria-label="Lander survival rationing controls">
+      <div class="console-header">
+        <span class="console-title">Lander Life-Support Bus</span>
+        <div class="panel-header-actions">
+          <span id="hunker-status-tag" class="difficulty-label diff-standard">NOMINAL</span>
+          <button id="btn-min-hunker-console" class="panel-toggle-btn" type="button" title="Minimize Lander console"
+            aria-label="Minimize Lander Life-Support Console">
+            −
+          </button>
+        </div>
+      </div>
+
+      <div class="console-body">
+        <div class="vitals-stack">
+          <div class="vital-row">
+            <div class="vital-top">
+              <span class="vital-name">LANDER BATTERY</span>
+              <span id="hunker-pwr-val" class="vital-val">100% (-0.8%/h)</span>
+            </div>
+            <div class="vital-bar">
+              <div id="hunker-pwr-bar" class="vital-fill" style="width: 100%"></div>
+            </div>
+          </div>
+
+          <div class="vital-row">
+            <div class="vital-top">
+              <span class="vital-name">LANDER O2 TANKS</span>
+              <span id="hunker-o2-val" class="vital-val">100% (-0.9%/h)</span>
+            </div>
+            <div class="vital-bar">
+              <div id="hunker-o2-bar" class="vital-fill" style="width: 100%"></div>
+            </div>
+          </div>
+
+          <div class="vital-row">
+            <div class="vital-top">
+              <span class="vital-name">CABIN TEMP (FREEZE ≤ 0°C)</span>
+              <span id="hunker-temp-val" class="vital-val">+20.0°C</span>
+            </div>
+            <div class="vital-bar">
+              <div id="hunker-temp-bar" class="vital-fill" style="width: 90%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="switch-stack">
+          <div class="switch-row">
+            <div class="switch-meta">
+              <span class="switch-name">CABIN HEATER</span>
+              <span id="switch-heater-effect" class="switch-effect">Warms cabin · High power draw</span>
+            </div>
+            <button id="btn-toggle-heater" class="toggle-btn is-high" type="button">
+              HIGH
+            </button>
+          </div>
+
+          <div class="switch-row">
+            <div class="switch-meta">
+              <span class="switch-name">EARTH COMMS</span>
+              <span id="switch-comms-effect" class="switch-effect">Full telemetry · High power draw</span>
+            </div>
+            <button id="btn-toggle-comms" class="toggle-btn is-high" type="button">
+              ACTIVE
+            </button>
+          </div>
+
+          <div class="switch-row">
+            <div class="switch-meta">
+              <span class="switch-name">O2 SCRUBBER</span>
+              <span id="switch-scrubber-effect" class="switch-effect">Saves O2 · Higher power draw</span>
+            </div>
+            <button id="btn-toggle-scrubber" class="toggle-btn is-high" type="button">
+              NORMAL
+            </button>
+          </div>
+        </div>
+
+        <div id="hunker-env-box" class="hunker-env-box">
+          Site Thermal Load: <strong>1.0x</strong> · Keep Power &amp; O2 above 0% and Cabin above 0°C until T-00:00.
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ===================================================================
+         MISSION FAILED MODAL (HUNKER_DOWN FAILURE STATE)
+         =================================================================== -->
+  <section id="mission-failed-ui" class="stage-overlay is-hidden" aria-label="Mission Failed">
+    <div class="stage-card is-failure">
+      <div class="stage-header">
+        <div>
+          <span class="hud-label" style="color: var(--accent-crimson)">
+            CRITICAL FAILURE · HUNKER DOWN ABORTED
+          </span>
+          <h2 id="failed-headline" class="stage-title">Mission Failed</h2>
+        </div>
+        <span class="difficulty-label diff-brutal">LOSS OF CREW</span>
+      </div>
+
+      <div class="stage-body">
+        <p id="failed-reason" class="stage-lead">
+          Lander life-support reserves were exhausted before the Earth supply pod reached lunar orbit.
+        </p>
+        <div id="failed-stats" class="committed-grid"></div>
+        <div class="mission-debrief-box" aria-label="Mission debrief">
+          <span class="mission-debrief-label">MISSION DEBRIEF</span>
+          <p id="failed-debrief" class="mission-debrief-text"></p>
+        </div>
+      </div>
+
+      <div class="stage-footer">
+        <button id="btn-failed-archive" class="secondary-btn" type="button">
+          MISSION ARCHIVE
+        </button>
+        <button id="btn-failed-manifest" class="secondary-btn" type="button">
+          EDIT MANIFEST
+        </button>
+        <button id="btn-failed-retry" class="primary-action-btn" type="button">
+          RETRY HUNKER DOWN
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tier 5 Campaign Victory Modal (MTV-01 Trans-Mars Injection) -->
+  <div id="mars-victory-ui" class="mars-victory-overlay is-hidden" role="dialog" aria-modal="true"
+    aria-label="MTV-01 Mars Departure Complete">
+    <div class="mars-victory-card">
+      <div class="mars-victory-kicker">TIER 5 CERTIFIED · TRANS-MARS INJECTION CONFIRMED</div>
+      <h2 class="mars-victory-title">MTV-01 EN ROUTE TO MARS</h2>
+      <p class="mars-victory-lead">
+        Heavy Launch Complex umbilical separation confirmed. Your lunar industrial outpost successfully refined cryo
+        propellant, assembled the Mars Transfer Vehicle, and opened humanity's bridge to the Red Planet.
+      </p>
+      <div id="mars-victory-stats" class="mars-victory-stats"></div>
+      <div class="mars-victory-actions">
+        <button id="btn-victory-archive" class="mars-victory-btn is-secondary" type="button">
+          VIEW MISSION ARCHIVE
+        </button>
+        <button id="btn-victory-continue" class="mars-victory-btn is-primary" type="button">
+          CONTINUE SANDBOX
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================
+         MISSION FAILED MODAL (PHASE 4 COLONY HYPOXIA / STARVATION FAILURE)
+         =================================================================== -->
+  <section id="colony-failed-ui" class="stage-overlay is-hidden" aria-label="Mission Failed Colony Lost">
+    <div class="stage-card is-failure">
+      <div class="stage-header">
+        <div>
+          <span id="colony-failed-kicker" class="hud-label" style="color: var(--accent-crimson)">
+            CRITICAL LIFE-SUPPORT FAILURE · COLONY LOST
+          </span>
+          <h2 id="colony-failed-headline" class="stage-title">MISSION FAILED — COLONY LOST TO HYPOXIA</h2>
+        </div>
+        <span class="difficulty-label diff-brutal">LOSS OF CREW</span>
+      </div>
+
+      <div class="stage-body">
+        <p id="colony-failed-lead" class="stage-lead">
+          Colony oxygen reserves remained at 0% beyond emergency survival tolerance. All crew members were lost to
+          hypoxia and surface operations have ceased.
+        </p>
+        <div id="colony-failed-stats" class="committed-grid"></div>
+        <div class="mission-debrief-box" aria-label="Mission debrief">
+          <span class="mission-debrief-label">MISSION DEBRIEF</span>
+          <p id="colony-failed-debrief" class="mission-debrief-text"></p>
+        </div>
+      </div>
+
+      <div class="stage-footer">
+        <button id="btn-colony-archive" class="secondary-btn" type="button">
+          MISSION ARCHIVE
+        </button>
+        <button id="btn-colony-retry-orbit" class="primary-action-btn" type="button">
+          RETRY FROM ORBIT
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================
+         MISSION ARCHIVE MODAL (HISTORY OF PAST ATTEMPTS · LOCALSTORAGE)
+         =================================================================== -->
+  <section id="archive-ui" class="stage-overlay is-hidden" aria-label="Mission Archive">
+    <div class="stage-card archive-card">
+      <div class="stage-header">
+        <div>
+          <span class="hud-label">LUNAR OPS LOGBOOK · LOCAL TELEMETRY ARCHIVE</span>
+          <h2 class="stage-title">Mission Archive</h2>
+        </div>
+        <span id="archive-count-tag" class="difficulty-label diff-standard">0 RUNS</span>
+      </div>
+
+      <div class="stage-body">
+        <p class="stage-lead">
+          Automated record of past lunar expeditions and certified colony awards stored locally in your browser.
+        </p>
+        <div id="archive-awards-shelf" class="archive-awards-shelf">
+          <div class="archive-awards-head">
+            <span>EARNED COLONY MEDALS &amp; CERTIFICATIONS</span>
+            <span id="archive-awards-count">0 / 4 CERTIFIED</span>
+          </div>
+          <div id="archive-awards-list" class="archive-awards-list">
+            <span class="archive-medal-chip is-empty">Complete Phase 4 Milestones to earn permanent
+              certifications.</span>
+          </div>
+        </div>
+        <div class="archive-table-wrap">
+          <table class="archive-table" aria-label="Past mission attempts">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Landing Site</th>
+                <th>Outcome / Cause</th>
+                <th>Awards</th>
+                <th>MET</th>
+                <th>Peak Pop</th>
+                <th>Rockets</th>
+              </tr>
+            </thead>
+            <tbody id="archive-tbody"></tbody>
+          </table>
+          <div id="archive-empty" class="archive-empty is-hidden">
+            No archived expeditions yet. Complete or fail a mission to log telemetry here.
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-footer">
+        <button id="btn-archive-clear" class="secondary-btn" type="button">
+          CLEAR LOGBOOK
+        </button>
+        <button id="btn-archive-close" class="primary-action-btn" type="button">
+          CLOSE ARCHIVE
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================
+         ABORT / NEW RUN CONFIRMATION MODAL
+         =================================================================== -->
+  <section id="abort-confirm-ui" class="stage-overlay is-hidden" role="dialog" aria-modal="true"
+    aria-labelledby="abort-confirm-title">
+    <div class="stage-card is-failure abort-card">
+      <div class="stage-header">
+        <div>
+          <span class="hud-label">FLIGHT DIRECTOR AUTHORIZATION</span>
+          <h2 id="abort-confirm-title" class="stage-title">Abort Current Mission?</h2>
+        </div>
+        <span class="difficulty-label diff-brutal">CONFIRM</span>
+      </div>
+
+      <div class="stage-body">
+        <p id="abort-confirm-lead" class="stage-lead">
+          Abandon current colony and return to Orbit Select?
+        </p>
+      </div>
+
+      <div class="stage-footer">
+        <button id="btn-abort-cancel" class="secondary-btn" type="button">
+          CANCEL
+        </button>
+        <button id="btn-abort-confirm" class="abort-confirm-btn" type="button">
+          CONFIRM
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================
+         HUD LOAD LAST SAVE CONFIRMATION MODAL
+         =================================================================== -->
+  <section id="load-confirm-ui" class="stage-overlay is-hidden" role="dialog" aria-modal="true"
+    aria-labelledby="load-confirm-title">
+    <div class="stage-card abort-card">
+      <div class="stage-header">
+        <div>
+          <span class="hud-label">TELEMETRY RESTORE · LOCAL ARCHIVE</span>
+          <h2 id="load-confirm-title" class="stage-title">Load Saved Colony?</h2>
+        </div>
+        <span class="difficulty-label diff-standard">CONFIRM</span>
+      </div>
+
+      <div class="stage-body">
+        <p id="load-confirm-lead" class="stage-lead">
+          Reload last saved state? Unsaved progress will be lost.
+        </p>
+        <div id="load-confirm-meta" class="load-confirm-meta"></div>
+      </div>
+
+      <div class="stage-footer">
+        <button id="btn-load-cancel" class="secondary-btn" type="button">
+          CANCEL
+        </button>
+        <button id="btn-load-confirm" class="load-confirm-btn" type="button">
+          RELOAD SAVE
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================
+         PHASE 4 MILESTONES & CERTIFICATION AWARDS MODAL
+         =================================================================== -->
+  <section id="milestones-ui" class="stage-overlay is-hidden" role="dialog" aria-modal="true"
+    aria-labelledby="milestones-title">
+    <div class="stage-card milestones-card">
+      <div class="stage-header">
+        <div>
+          <span class="hud-label">LUNAR COLONIZATION DIRECTIVE · PROGRESSION TRACK</span>
+          <h2 id="milestones-title" class="stage-title">Colony Milestones &amp; Awards</h2>
+        </div>
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <span id="milestones-progress-tag" class="difficulty-label diff-standard">0 / 5 COMPLETE</span>
+          <button id="btn-milestones-close-x" class="panel-toggle-btn" type="button" aria-label="Close Milestones">×</button>
+        </div>
+      </div>
+
+      <div class="stage-body">
+        <p class="stage-lead">
+          Complete sequential engineering milestones to unlock perimeter expansion, harden your outpost, and earn
+          permanent certifications in your Mission Archive.
+        </p>
+        <div id="milestones-list" class="milestones-list"></div>
+      </div>
+
+      <div class="stage-footer">
+        <span id="milestones-footer-note" class="hud-label">SAVED AUTOMATICALLY WITH COLONY TELEMETRY</span>
+        <button id="btn-milestones-close" class="primary-action-btn" type="button">
+          CLOSE MILESTONES
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================
+         PLAYTESTER FEEDBACK MODAL (ZERO-COST CLIENT-SIDE REPORT)
+         =================================================================== -->
+  <section id="feedback-ui" class="stage-overlay is-hidden" role="dialog" aria-modal="true"
+    aria-labelledby="feedback-title">
+    <div class="stage-card feedback-card">
+      <div class="stage-header">
+        <div>
+          <span class="hud-label">LOCAL TELEMETRY CAPTURE · NO SERVER REQUIRED</span>
+          <h2 id="feedback-title" class="stage-title">Playtester Feedback</h2>
+        </div>
+        <span class="difficulty-label diff-standard">PLAYTEST</span>
+      </div>
+
+      <div class="stage-body">
+        <div class="feedback-form">
+          <span class="hud-label">REPORT CATEGORY</span>
+          <div class="feedback-cat-group" role="group" aria-label="Feedback category">
+            <button class="feedback-cat-btn is-active" data-fb-cat="BUG" type="button" aria-pressed="true">
+              BUG
+            </button>
+            <button class="feedback-cat-btn" data-fb-cat="BALANCE" type="button" aria-pressed="false">
+              BALANCE
+            </button>
+            <button class="feedback-cat-btn" data-fb-cat="IDEA" type="button" aria-pressed="false">
+              IDEA
+            </button>
+          </div>
+
+          <label class="hud-label" for="feedback-note">PLAYTESTER NOTE</label>
+          <textarea id="feedback-note" class="feedback-textarea"
+            placeholder="Describe what happened, what felt off, or your suggestion..." maxlength="1200"></textarea>
+
+          <span class="hud-label">AUTOMATIC SESSION TELEMETRY (READ-ONLY)</span>
+          <div id="feedback-telemetry" class="feedback-telemetry-box"></div>
+        </div>
+      </div>
+
+      <div class="stage-footer">
+        <div class="feedback-actions">
+          <button id="btn-feedback-copy" class="feedback-action-btn" type="button">
+            COPY REPORT
+          </button>
+          <a id="btn-feedback-email" class="feedback-action-btn is-email" href="mailto:bitshift.works@gmail.comf">
+            EMAIL DEV
+          </a>
+          <button id="btn-feedback-close" class="tool-btn" type="button">
+            CLOSE
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================================================================
+         PHASE 4 (BASE_BUILDER): TACTICAL GRID COLONY HUD & BOTTOM BUILD BAR
+         =================================================================== -->
+  <div id="base-builder-ui" class="builder-hud-root is-hidden" aria-label="Base Builder HUD">
+    <!-- Top-Center Pause & Emergency Alert Stack -->
+    <div id="builder-alert-stack" class="builder-alert-stack">
+      <div id="hud-builder-speed-wrap" class="builder-speed-group hud-speed-dock is-hidden" role="group"
+        aria-label="Colony simulation speed">
+        <button id="btn-builder-pause" class="builder-speed-btn" type="button" title="Pause / Resume (Spacebar)">
+          PAUSE
+        </button>
+        <button class="builder-speed-btn" data-bspeed="0.5" type="button">0.5x</button>
+        <button class="builder-speed-btn is-active" data-bspeed="1" type="button">1x</button>
+        <button class="builder-speed-btn" data-bspeed="2" type="button">2x</button>
+        <button class="builder-speed-btn" data-bspeed="4" type="button">4x</button>
+      </div>
+      <div id="builder-pause-banner" class="builder-pause-banner is-hidden">
+        <span class="pause-banner-title">SIMULATION PAUSED · PLANNING MODE</span>
+        <span class="pause-banner-sub">Inspect structures &amp; queue builds</span>
+        <button id="btn-pause-banner-resume" class="pause-banner-resume-btn" type="button">
+          &#9654; RESUME
+        </button>
+      </div>
+
+      <div id="builder-flare-banner" class="builder-flare-banner is-hidden" role="alert">
+        <div class="flare-copy">
+          <span id="flare-banner-title" class="flare-title">
+            SOLAR FLARE DETECTED — CME IMPACT IN T-00:30
+          </span>
+          <span id="flare-banner-sub" class="flare-sub">
+            Engage Safe Mode to shield production modules (Solar −70%, Sinterers halt) &amp; recall SRV-02.
+          </span>
+        </div>
+        <div class="flare-actions">
+          <button id="btn-flare-recall" class="flare-action-btn is-recall is-hidden" type="button">
+            RECALL SRV-02
+          </button>
+          <button id="btn-flare-safemode" class="flare-action-btn" type="button">
+            SAFE MODE / SHIELD GRID
+          </button>
+        </div>
+      </div>
+
+      <div id="builder-hypoxia-banner" class="builder-hypoxia-banner is-hidden" role="alert">
+        <div class="hypoxia-copy">
+          <span class="hypoxia-title">LIFE SUPPORT FAILURE — HYPOXIA ALERT</span>
+          <span id="hypoxia-sub" class="hypoxia-sub">
+            O2 at 0% · Crew &amp; Regolith Sinterers halted · Restore O2 immediately
+          </span>
+        </div>
+        <span id="hypoxia-timer" class="hypoxia-timer">GRACE T-00:20</span>
+      </div>
+
+      <div id="builder-hypothermia-banner" class="builder-hypothermia-banner is-hidden" role="alert">
+        <div class="hypoxia-copy">
+          <span class="hypoxia-title">LIFE SUPPORT FAILURE — CABIN HYPOTHERMIA</span>
+          <span id="hypothermia-sub" class="hypoxia-sub">
+            Cabin at 0.0°C · Heaters offline · Restore colony power immediately
+          </span>
+        </div>
+        <span id="hypothermia-timer" class="hypoxia-timer">GRACE T-00:20</span>
+      </div>
+
+      <div id="builder-starvation-banner" class="builder-hypoxia-banner is-starvation is-hidden" role="alert">
+        <div class="hypoxia-copy">
+          <span class="hypoxia-title">RATIONS EXHAUSTED — STARVATION ALERT</span>
+          <span id="starvation-sub" class="hypoxia-sub">
+            Food at 0% · Colony production slowed −50% · Build Hydroponics or ship MRE Crates
+          </span>
+        </div>
+        <span id="starvation-timer" class="hypoxia-timer">GRACE T-00:30</span>
+      </div>
+    </div>
+
+    <!-- Collapsed Top-Left Colony HUD Corner Pill -->
+    <button id="pill-colony-panel" class="panel-collapse-pill pill-colony is-hidden" type="button"
+      aria-label="Expand Colony Telemetry and Unpacked Kits">
+      <span id="pill-colony-text">HUD · 1/1</span>
+      <span class="pill-expand-glyph" aria-hidden="true">+</span>
+    </button>
+
+    <!-- Top-Left Colony Telemetry & Unpacked Inventory -->
+    <aside id="colony-panel" class="colony-panel" aria-label="Colony telemetry and inventory">
+      <div class="colony-panel-header">
+        <span id="builder-site-heading" class="colony-site-title">LZ-01 · SOUTH POLE RIM</span>
+        <div class="panel-header-actions">
+          <span id="builder-difficulty-tag" class="difficulty-label diff-standard">STANDARD</span>
+          <button id="btn-min-colony" class="panel-toggle-btn" type="button" title="Minimize Colony HUD"
+            aria-label="Minimize Colony Telemetry Panel">
+            −
+          </button>
+        </div>
+      </div>
+
+      <div class="colony-panel-body">
+        <div class="colony-kpi-grid">
+          <div class="colony-kpi">
+            <span class="colony-kpi-label">COLONISTS</span>
+            <span id="colony-crew-val" class="colony-kpi-val">1 / 1</span>
+            <span id="colony-crew-sub" class="colony-kpi-sub">Lander Quarters</span>
+          </div>
+          <div class="colony-kpi">
+            <span class="colony-kpi-label">REGOLITH MATS</span>
+            <span id="colony-regolith-val" class="colony-kpi-val">25.0 t</span>
+            <span id="colony-regolith-sub" class="colony-kpi-sub">+0.0 t/h</span>
+          </div>
+          <div class="colony-kpi">
+            <span class="colony-kpi-label">ICE RESERVES</span>
+            <span id="colony-ice-val" class="colony-kpi-val">20.0 t</span>
+            <span id="colony-ice-sub" class="colony-kpi-sub">+0.0 t/h</span>
+          </div>
+          <div id="colony-water-kpi" class="colony-kpi">
+            <span class="colony-kpi-label">WATER RESERVES</span>
+            <span id="colony-water-val" class="colony-kpi-val">60 / 100 t</span>
+            <span id="colony-water-sub" class="colony-kpi-sub">+0.0 t/h</span>
+          </div>
+          <div class="colony-kpi">
+            <span class="colony-kpi-label">POWER BUS</span>
+            <span id="colony-pwr-net" class="colony-kpi-val">+2.5 kW</span>
+            <span id="colony-pwr-bat" class="colony-kpi-sub">50 / 60 kWh</span>
+          </div>
+          <div id="colony-temp-kpi" class="colony-kpi">
+            <span class="colony-kpi-label">HABITAT TEMP</span>
+            <span id="colony-temp-val" class="colony-kpi-val">20.0°C</span>
+            <span id="colony-temp-sub" class="colony-kpi-sub">NOMINAL</span>
+          </div>
+          <div id="colony-prop-kpi" class="colony-kpi">
+            <span class="colony-kpi-label">CRYO PROPELLANT</span>
+            <span id="colony-prop-val" class="colony-kpi-val">0.0 t</span>
+            <span id="colony-prop-sub" class="colony-kpi-sub">IDLE · NEED ICE</span>
+          </div>
+        </div>
+
+        <div id="colony-staff-row" class="colony-staff-row" aria-label="Crew module staffing bandwidth">
+          <span class="colony-staff-label">CREW BANDWIDTH</span>
+          <strong id="colony-staff-val" class="colony-staff-val">STAFFED: 0/3 MODULES</strong>
+        </div>
+
+        <div id="colony-weather-box" class="colony-weather-box" aria-label="Solar weather and grid shield">
+          <div class="colony-weather-top">
+            <span class="colony-weather-label">SOLAR WEATHER</span>
+            <span id="colony-weather-val" class="colony-weather-val">NOMINAL</span>
+          </div>
+          <button id="btn-hud-safemode" class="colony-shield-btn" type="button">
+            <span>SAFE MODE / SHIELD GRID</span>
+            <span id="hud-safemode-state">OFF</span>
+          </button>
+          <span id="colony-shield-sub" class="colony-shield-sub">
+            Shields production from CME surges (−1.5 kW, Solar −70%, halts Sinterers &amp; locks rovers).
+          </span>
+        </div>
+
+        <div class="colony-recon-box" aria-label="Sector reconnaissance status">
+          <div class="colony-inv-row">
+            <span id="colony-sector-label">Sector Explored (20×20)</span>
+            <strong id="colony-explored-val">12% · 49/400</strong>
+          </div>
+          <div class="colony-inv-row">
+            <span>Survey Bot (SRV-02)</span>
+            <strong id="colony-survey-status">STANDBY</strong>
+          </div>
+          <div id="colony-cargo-row" class="colony-inv-row is-hidden">
+            <span>Cargo Rover (CRG-01)</span>
+            <strong id="colony-cargo-status">STANDBY</strong>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Collapsed Top-Right Resupply Corner Pill -->
+    <button id="pill-resupply-panel" class="panel-collapse-pill pill-resupply is-hidden" type="button"
+      aria-label="Expand Earth Resupply Window">
+      <span id="pill-resupply-text">RESUPPLY T-01:00</span>
+      <span class="pill-expand-glyph" aria-hidden="true">+</span>
+    </button>
+
+    <!-- Top-Right Earth Resupply Window -->
+    <aside id="resupply-panel" class="resupply-panel" aria-label="Earth resupply window">
+      <div class="resupply-header">
+        <span class="hud-label">EARTH RESUPPLY WINDOW</span>
+        <div class="panel-header-actions">
+          <span id="resupply-badge" class="difficulty-label diff-standard">ALIGNING</span>
+          <button id="btn-min-resupply" class="panel-toggle-btn" type="button" title="Minimize Resupply Window"
+            aria-label="Minimize Earth Resupply Window">
+            −
+          </button>
+        </div>
+      </div>
+
+      <div class="resupply-body">
+        <div class="resupply-timer-row">
+          <span id="resupply-clock" class="resupply-clock">T-01:00</span>
+          <span id="resupply-delivery-count" class="hud-label">POD #01 LANDED</span>
+        </div>
+
+        <div class="resupply-bar-track">
+          <div id="resupply-bar" class="resupply-bar-fill" style="width: 0%"></div>
+        </div>
+
+        <div id="resupply-sub" class="resupply-sub">
+          Next Earth launch window aligning. Pack fresh kits, O2, or rations when open.
+        </div>
+
+        <button id="btn-charter-resupply" class="charter-btn" type="button" disabled>
+          ALIGNING T-01:00
+        </button>
+
+        <button id="btn-retrieve-pod" class="retrieve-pod-btn is-hidden" type="button">
+          DISPATCH BOT TO RETRIEVE POD
+        </button>
+      </div>
+    </aside>
+
+    <!-- Floating Structure Inspector / Repair / Perimeter Expansion Card -->
+    <div id="struct-inspect-card" class="struct-inspect-card is-hidden" role="region"
+      aria-label="Selected structure diagnostics">
+      <div class="struct-inspect-top">
+        <div class="struct-inspect-title-wrap">
+          <h3 id="struct-inspect-title" class="struct-inspect-title">Solar Array</h3>
+          <span id="struct-inspect-coord" class="struct-inspect-coord">K10</span>
+        </div>
+        <button id="btn-struct-inspect-close" class="struct-inspect-close" type="button"
+          aria-label="Close structure inspector">
+          ×
+        </button>
+      </div>
+
+      <div id="struct-staff-badge" class="struct-staff-badge is-hidden">
+        UNDERSTAFFED — NEED CREW
+      </div>
+
+      <div id="struct-cond-row" class="struct-cond-row">
+        <div class="struct-cond-meta">
+          <span id="struct-cond-label">STRUCTURAL CONDITION</span>
+          <strong id="struct-cond-val" class="is-ok">100% · NOMINAL</strong>
+        </div>
+        <div class="struct-cond-track">
+          <div id="struct-cond-bar" class="struct-cond-fill" style="width: 100%"></div>
+        </div>
+      </div>
+
+      <p id="struct-inspect-desc" class="struct-inspect-desc"></p>
+
+      <div id="struct-mtv-panel" class="struct-mtv-panel is-hidden" aria-label="MTV-01 Launch Operations">
+        <div class="mtv-status-grid">
+          <div class="mtv-status-row">
+            <span>Sintered Crawlerway</span>
+            <strong id="mtv-status-road">NOT LINKED</strong>
+          </div>
+          <div class="mtv-status-row">
+            <span>MTV-01 Assembly</span>
+            <strong id="mtv-status-stage">STAGE 0 / 2</strong>
+          </div>
+          <div class="mtv-status-row">
+            <span>Cryo Propellant</span>
+            <strong id="mtv-status-fuel">0 / 1,200 t</strong>
+          </div>
+          <div class="mtv-fuel-track">
+            <div id="mtv-fuel-bar" class="mtv-fuel-fill" style="width: 0%"></div>
+          </div>
+          <div class="mtv-status-row">
+            <span>Launch Weather</span>
+            <strong id="mtv-status-weather">CLEAR</strong>
+          </div>
+        </div>
+
+        <div class="mtv-cmd-actions">
+          <button id="btn-mtv-stage" class="mtv-cmd-btn" type="button">
+            ASSEMBLE STAGE 1 (600t · 2 PARTS)
+          </button>
+          <button id="btn-mtv-fuel" class="mtv-cmd-btn is-fuel is-hidden" type="button">
+            BEGIN CRYO FUELING
+          </button>
+          <button id="btn-mtv-launch" class="mtv-cmd-btn is-launch is-hidden" type="button">
+            INITIATE TRANS-MARS INJECTION
+          </button>
+        </div>
+      </div>
+
+      <div id="struct-inspect-actions" class="struct-inspect-actions is-hidden">
+        <button id="btn-tile-prep" class="struct-prep-btn is-hidden" type="button">
+          PREP SITE (12t REGOLITH)
+        </button>
+        <button id="btn-struct-repair" class="struct-repair-btn is-hidden" type="button">
+          REPAIR (5t REGOLITH)
+        </button>
+        <button id="btn-struct-expand" class="struct-expand-btn is-hidden" type="button">
+          EXPAND PERIMETER (30×30)
+        </button>
+      </div>
+    </div>
+
+    <!-- Centered Bottom Tactical Dock (Survey Bot + Build/Upgrade + Deconstruct) -->
+    <div id="build-bar-shell" class="build-bar-shell is-dock-mode">
+      <div id="build-mode-banner" class="build-mode-banner is-hidden" role="status">
+        <span id="build-mode-text">PLACING MODULE · TAP REVEALED REGOLITH TILE</span>
+        <button id="btn-build-cancel" class="build-cancel-btn is-hidden" type="button">DONE · ESC</button>
+      </div>
+
+      <div class="bottom-dock-row">
+        <div class="survey-dock-anchor">
+          <div id="survey-bot-popover" class="survey-bot-popover is-hidden" role="dialog"
+            aria-label="Survey Bot SRV-02 controls">
+            <div class="survey-popover-head">
+              <span class="hud-label">SURVEY BOT · SRV-02</span>
+
+              <button id="btn-survey-popover-close" class="panel-toggle-btn" type="button"
+                aria-label="Close Survey Bot controls">×</button>
+            </div>
+            <div id="survey-popover-status" class="survey-popover-status">STANDBY READY</div>
+            <div id="survey-btn-sub" class="survey-popover-sub">
+              5×5 Sweep (4s) · 3×3 Trail · 25s Hub Recharge
+            </div>
+            <div class="survey-popover-actions">
+
+              <button id="btn-survey-popover-dispatch" class="survey-pop-btn" type="button">
+                DISPATCH SCAN [S]
+              </button>
+
+              <button id="btn-survey-popover-recall" class="survey-pop-btn is-recall is-hidden" type="button">
+                RECALL TO HUB
+              </button>
+            </div>
+          </div>
+
+          <div id="survey-pill-group" class="survey-pill-group">
+            <button id="btn-survey-pill" class="survey-pill-main" type="button"
+              title="Dispatch Survey Bot SRV-02 to scout Fog of War [S]">
+              <span class="survey-pill-row">
+                <span id="survey-pill-dot" class="survey-pill-dot" aria-hidden="true"></span>
+                <span id="survey-pill-text" class="survey-pill-text">SRV-02 • READY</span>
+              </span>
+              <div id="survey-btn-bar-track" class="survey-btn-bar-track is-hidden">
+                <div id="survey-btn-bar" class="survey-btn-bar-fill"></div>
+              </div>
+            </button>
+            <button id="btn-survey-popover-toggle" class="survey-pill-chevron" type="button" aria-expanded="false"
+              aria-controls="survey-bot-popover" title="Survey Bot quick actions & telemetry"
+              aria-label="Toggle Survey Bot quick actions">
+              ▴
+            </button>
+          </div>
+        </div>
+
+        <button id="btn-build-menu-toggle" class="build-dock-primary" type="button" aria-expanded="false">
+          <span id="build-toggle-label">BUILD / UPGRADE</span>
+          <span id="build-upgrade-dot" class="build-upgrade-dot is-hidden" title="Kits or Fleet Upgrades ready"></span>
+          <span id="build-toggle-glyph" class="build-toggle-glyph" aria-hidden="true">+</span>
+        </button>
+
+        <button id="btn-dock-inspect" class="build-dock-inspect is-inspect-active" type="button"
+          title="Inspect structures & cancel active placement">
+          INSPECT
+        </button>
+
+        <button id="btn-build-demolish" class="build-dock-demolish" type="button"
+          title="Dismantle structures or roads to salvage kits/regolith">
+          DECONSTRUCT
+        </button>
+      </div>
+    </div>
+
+    <!-- Centered Translucent Split BUILD / UPGRADE Modal (Auto-Pauses Sim) -->
+    <div id="build-modal-backdrop" class="build-modal-backdrop is-hidden" role="dialog" aria-modal="true"
+      aria-label="Colony Build and Upgrade Engineering">
+      <div class="build-modal-card">
+        <div class="build-modal-header">
+          <div class="build-modal-title-group">
+            <span class="hud-label">COLONY ENGINEERING · AUTO-PAUSED</span>
+            <h2 class="build-modal-heading">CONSTRUCTION &amp; FLEET WORKSHOP</h2>
+          </div>
+
+          <div class="build-modal-tabs" role="tablist">
+            <button id="tab-btn-build" class="build-tab-btn is-active" type="button" role="tab" aria-selected="true"
+              data-build-tab="structures">
+              BUILD STRUCTURES
+            </button>
+            <button id="tab-btn-upgrades" class="build-tab-btn" type="button" role="tab" aria-selected="false"
+              data-build-tab="upgrades">
+              UPGRADES &amp; KITS
+              <span id="tab-upgrades-badge" class="tab-upgrades-badge is-hidden">0</span>
+            </button>
+          </div>
+
+          <button id="btn-build-modal-close" class="panel-toggle-btn build-modal-close" type="button"
+            aria-label="Close Engineering Menu">×</button>
+        </div>
+
+        <!-- TAB 1: CATEGORIZED STRUCTURES -->
+        <div id="build-tab-structures" class="build-modal-body" role="tabpanel">
+          <section class="build-cat-section">
+            <h3 class="build-cat-heading">POWER &amp; STORAGE</h3>
+            <div class="build-cat-grid">
+              <button id="build-btn-solar" class="build-card" data-build-id="solar" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Solar Array</span>
+                  <span id="build-badge-solar" class="build-card-count">0 KITS</span>
+                </div>
+                <span class="build-card-stats">+5.5 kW Peak · Day/Night Scaled</span>
+                <span id="build-cost-solar" class="build-card-cost">Uses 1× Solar Kit</span>
+              </button>
+
+              <button id="build-btn-battery" class="build-card" data-build-id="battery" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Battery Bank</span>
+                  <span id="build-badge-battery" class="build-card-count">0 KITS</span>
+                </div>
+                <span class="build-card-stats">+80 kWh Storage · Night Buffer</span>
+                <span id="build-cost-battery" class="build-card-cost">Uses 1× Battery Kit</span>
+              </button>
+
+              <button id="build-btn-substation" class="build-card" data-build-id="substation" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Power Substation</span>
+                  <span id="build-badge-substation" class="build-card-count is-short">TIER 2 LOCK</span>
+                </div>
+                <span class="build-card-stats">−0.6 kW · Resets Road Power Hops (≤9 Feed)</span>
+                <span id="build-cost-substation" class="build-card-cost">Unlock at Milestone Tier 2</span>
+              </button>
+
+              <button id="build-btn-silo" class="build-card" data-build-id="silo" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Regolith Silo (2×2)</span>
+                  <span id="build-badge-silo" class="build-card-count is-regolith">2×2</span>
+                </div>
+                <span class="build-card-stats">−0.4 kW · +750 t Regolith Cap (Uncrewed)</span>
+                <span id="build-cost-silo" class="build-card-cost">Uses 55t Regolith</span>
+              </button>
+
+              <button id="build-btn-water_tank" class="build-card" data-build-id="water_tank" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Water &amp; Ice Tank (2×2)</span>
+                  <span id="build-badge-water_tank" class="build-card-count is-regolith">2×2</span>
+                </div>
+                <span class="build-card-stats">−0.8 kW · +300 t Water · +250 t Ice · Melts Ice</span>
+                <span id="build-cost-water_tank" class="build-card-cost">Uses 60t Regolith</span>
+              </button>
+
+              <button id="build-btn-o2_tank" class="build-card" data-build-id="o2_tank" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">O2 / Cryo Tank (2×2)</span>
+                  <span id="build-badge-o2_tank" class="build-card-count is-short">TIER 2 LOCK</span>
+                </div>
+                <span class="build-card-stats">−0.8 kW · +400 O2 · +500 t Propellant Cap</span>
+                <span id="build-cost-o2_tank" class="build-card-cost">Unlock at Milestone Tier 2</span>
+              </button>
+
+            </div>
+          </section>
+
+          <section class="build-cat-section">
+            <h3 class="build-cat-heading">HABITAT &amp; LIFE SUPPORT</h3>
+            <div class="build-cat-grid">
+              <button id="build-btn-habitat" class="build-card" data-build-id="habitat" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Inflatable Habitat</span>
+                  <span id="build-badge-habitat" class="build-card-count">0 KITS</span>
+                </div>
+                <span class="build-card-stats">+4 Crew · −2.4 kW · −1.2 O2/h</span>
+                <span id="build-cost-habitat" class="build-card-cost">Uses 1× Habitat Kit</span>
+              </button>
+
+              <button id="build-btn-scrubber" class="build-card" data-build-id="scrubber" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">O2 Scrubber</span>
+                  <span id="build-badge-scrubber" class="build-card-count">EARTH KIT</span>
+                </div>
+                <span class="build-card-stats">−2.0 kW · +2.5 O2/h · Cracks Ice → LH2/LOX</span>
+                <span id="build-cost-scrubber" class="build-card-cost">Ship 1× O2 Scrubber Kit</span>
+              </button>
+
+              <button id="build-btn-hydroponics" class="build-card" data-build-id="hydroponics" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Hydroponic Dome</span>
+                  <span id="build-badge-hydroponics" class="build-card-count">0 KITS</span>
+                </div>
+                <span class="build-card-stats">−1.5 kW · +2.0 Food/h · +0.5 O2/h</span>
+                <span id="build-cost-hydroponics" class="build-card-cost">Uses 1× Hydroponic Kit</span>
+              </button>
+
+              <button id="build-btn-ag_hangar" class="build-card" data-build-id="ag_hangar" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Ag Hangar (3×2)</span>
+                  <span id="build-badge-ag_hangar" class="build-card-count is-short">TIER 3 LOCK</span>
+                </div>
+                <span class="build-card-stats">−3.8 kW · +360 Food Cap · +6.5 Food/h · +1.8 O2/h</span>
+                <span id="build-cost-ag_hangar" class="build-card-cost">Unlock at Milestone Tier 3</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="build-cat-section">
+            <h3 class="build-cat-heading">INDUSTRY &amp; LOGISTICS</h3>
+            <div class="build-cat-grid">
+              <button id="build-btn-sinterer" class="build-card" data-build-id="sinterer" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Regolith Sinterer</span>
+                  <span id="build-badge-sinterer" class="build-card-count is-regolith">SINTER</span>
+                </div>
+                <span class="build-card-stats">−2.2 kW · +3.2 t/h Materials</span>
+                <span id="build-cost-sinterer" class="build-card-cost">Uses 20t Regolith</span>
+              </button>
+
+              <button id="build-btn-road" class="build-card" data-build-id="road" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Sintered Road</span>
+                  <span id="build-badge-road" class="build-card-count is-regolith">ROAD</span>
+                </div>
+                <span class="build-card-stats">0 kW · 2.5× Bot Speed Boost · Dust-Free</span>
+                <span id="build-cost-road" class="build-card-cost">Uses 4t Regolith</span>
+              </button>
+
+              <button id="build-btn-rover_garage" class="build-card" data-build-id="rover_garage" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Rover Garage (2×2)</span>
+                  <span id="build-badge-rover_garage" class="build-card-count is-regolith">2×2</span>
+                </div>
+                <span class="build-card-stats">−1.2 kW · +3 Cargo Rover Bays · CME Shelter</span>
+                <span id="build-cost-rover_garage" class="build-card-cost">Uses 50t Regolith</span>
+              </button>
+
+              <button id="build-btn-maintenance_bay" class="build-card" data-build-id="maintenance_bay" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Maintenance Bay</span>
+                  <span id="build-badge-maintenance_bay" class="build-card-count is-short">TIER 4 LOCK</span>
+                </div>
+                <span class="build-card-stats">−3.0 kW · Auto Repair Bot REP-01 (1 Max)</span>
+                <span id="build-cost-maintenance_bay" class="build-card-cost">Unlock at Milestone Tier 4</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="build-cat-section">
+            <h3 class="build-cat-heading">COMMS &amp; DEEP SPACE</h3>
+            <div class="build-cat-grid">
+              <button id="build-btn-comms_relay" class="build-card" data-build-id="comms_relay" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Comms Relay</span>
+                  <span id="build-badge-comms_relay" class="build-card-count is-short">TIER 2 LOCK</span>
+                </div>
+                <span class="build-card-stats">−2.0 kW · Enables 30×30 Grid Expansion</span>
+                <span id="build-cost-comms_relay" class="build-card-cost">Unlock at Milestone Tier 2</span>
+              </button>
+
+              <button id="build-btn-landing_pad" class="build-card" data-build-id="landing_pad" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Landing Pad</span>
+                  <span id="build-badge-landing_pad" class="build-card-count is-short">TIER 2 LOCK</span>
+                </div>
+                <span class="build-card-stats">−1.5 kW · Free Guided Drops (1 Max)</span>
+                <span id="build-cost-landing_pad" class="build-card-cost">Unlock at Milestone Tier 2</span>
+              </button>
+              <button id="build-btn-launch_complex" class="build-card" data-build-id="launch_complex" type="button">
+                <div class="build-card-top">
+                  <span class="build-card-name">Heavy Launch Complex</span>
+                  <span id="build-badge-launch_complex" class="build-card-count is-short">TIER 4 LOCK</span>
+                </div>
+                <span class="build-card-stats">−4.0 kW · MTV-01 Gantry (Prepped, ≥6 from Hub)</span>
+                <span id="build-cost-launch_complex" class="build-card-cost">Unlock at Milestone Tier 4</span>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <!-- TAB 2: FLEET UPGRADES & UNPACKED EARTH KITS -->
+        <div id="build-tab-upgrades" class="build-modal-body is-hidden" role="tabpanel">
+          <section class="build-cat-section">
+            <h3 class="build-cat-heading">ROVER FLEET SALVAGE &amp; DRIVETRAIN</h3>
+            <p class="upgrade-helper-note">
+              Spend salvaged <strong>Spare Bot Parts</strong> &amp; Regolith to build or upgrade rovers. Keeping spare
+              parts in inventory also auto-bypasses CME storm stalls on exposed rovers (−1 part).
+            </p>
+            <div class="upgrade-actions-grid">
+              <div class="upgrade-card">
+                <span class="upgrade-card-title">Dedicated Cargo Rover (CRG-01)</span>
+                <span class="upgrade-card-desc">Hauls distant Supply Pods automatically so SRV-02 stays free for recon.
+                  Additional builds add +20% haul speed.</span>
+                <button id="btn-craft-cargo" class="colony-fleet-btn" type="button">
+                  ASSEMBLE CRG-01 (2 PARTS · 25t)
+                </button>
+              </div>
+              <div class="upgrade-card">
+                <span class="upgrade-card-title">All-Fleet Hub Motor Overhaul</span>
+                <span class="upgrade-card-desc">Boosts travel speed across SRV-02, CRG-01, and REP-01 by +20% per mark
+                  (up to Mark III).</span>
+                <button id="btn-upgrade-fleet" class="colony-fleet-btn" type="button">
+                  UPGRADE FLEET MK II (1 PART · 10t)
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section class="build-cat-section">
+            <h3 class="build-cat-heading">UNPACKED EARTH KITS &amp; CONSUMABLES</h3>
+            <div class="workshop-inv-grid">
+              <div class="workshop-inv-item">
+                <span class="workshop-inv-label">Habitat · Solar · Battery Kits</span>
+                <strong id="inv-core-kits" class="workshop-inv-val">0 · 0 · 0</strong>
+              </div>
+              <div class="workshop-inv-item">
+                <span class="workshop-inv-label">Spare Bot Parts (Salvage / Sinterer)</span>
+                <strong id="inv-botparts" class="workshop-inv-val">0</strong>
+              </div>
+              <div class="workshop-inv-item">
+                <span class="workshop-inv-label">O2 Scrubber · Hydroponic Kits</span>
+                <strong id="inv-lifesup-kits" class="workshop-inv-val">0 · 0</strong>
+              </div>
+              <div class="workshop-inv-item">
+                <span class="workshop-inv-label">O2 Tanks · MREs · Dust Filters · MLI Blankets</span>
+                <strong id="inv-o2tanks" class="workshop-inv-val">0 · 0 · 0 · 0</strong>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <div class="build-modal-footer">
+          <span>Selecting a structure closes this menu and resumes the simulation.</span>
+          <button id="btn-build-modal-close-footer" class="build-modal-close-cta" type="button">
+            CLOSE WORKSHOP
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Terrodyne Corporate Memos & OOB Telemetry Dispatch Modal -->
+    <div id="comms-modal-backdrop" class="comms-modal-backdrop is-hidden" role="dialog" aria-modal="true"
+      aria-label="Terrodyne Corporate Dispatches">
+      <div class="comms-modal-card">
+        <div class="comms-modal-header">
+          <div class="comms-modal-title-group">
+            <span class="hud-label">TERRODYNE CORP // SURFACE_STATION_CHARLIE</span>
+            <h2 class="comms-modal-heading">CORPORATE DISPATCH &amp; OOB TELEMETRY LOG</h2>
+          </div>
+          <button id="btn-comms-modal-close" class="panel-toggle-btn build-modal-close" type="button"
+            aria-label="Close Comms Terminal">×</button>
+        </div>
+
+        <div class="comms-modal-body">
+          <aside id="comms-memo-list" class="comms-memo-list" aria-label="Received Dispatches"></aside>
+          <article id="comms-memo-reader" class="comms-memo-reader" aria-live="polite"></article>
+        </div>
+
+        <div class="comms-modal-footer">
+          <span id="comms-footer-status" class="comms-footer-status">S-BAND LINK NOMINAL · 9600-8N1 OOB MIRROR
+            ACTIVE</span>
+          <button id="btn-comms-ack" class="build-modal-close-cta" type="button">
+            ACKNOWLEDGE &amp; RESUME
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Compact Map Pan/Zoom Navigation Dock -->
+    <div class="map-nav-dock" role="group" aria-label="Tactical map zoom and camera controls">
+      <button id="btn-map-zoom-in" class="map-nav-btn" type="button" title="Zoom In (+)">+</button>
+      <span id="map-zoom-readout" class="map-zoom-label">100%</span>
+      <button id="btn-map-zoom-out" class="map-nav-btn" type="button" title="Zoom Out (−)">−</button>
+      <button id="btn-map-center" class="map-nav-btn is-compact" type="button"
+        title="Center on Lunar Lander">HUB</button>
+      <button id="btn-map-fit" class="map-nav-btn is-compact" type="button" title="View Full 24×24 Sector">ALL</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+
+  <!-- Multi-Slot Save Manager & JSON Snapshot Modal -->
+  <div id="save-slots-overlay" class="stage-overlay slots-modal-overlay is-hidden" role="dialog" aria-modal="true"
+    aria-labelledby="slots-modal-title">
+    <div class="stage-card slots-card">
+      <div class="stage-header">
+        <div>
+          <div class="hud-label">LOCAL TELEMETRY ARCHIVE · MULTI-CAMPAIGN &amp; DEV SNAPSHOTS</div>
+          <h2 id="slots-modal-title" class="stage-title">Mission Save Slots</h2>
+        </div>
+        <button id="btn-slots-close" class="struct-inspect-close" type="button" aria-label="Close save slots">
+          &times;
+        </button>
+      </div>
+
+      <div class="stage-body">
+        <div class="slots-create-box">
+          <div class="slots-create-row">
+            <input id="slot-label-input" class="slots-label-input" type="text" maxlength="48"
+              placeholder="Slot label (e.g. Brutal LZ-03, Dev: Hunker Start)..." autocomplete="off" />
+            <button id="btn-slot-create" class="primary-action-btn slots-save-cta" type="button">
+              SAVE NEW SLOT
+            </button>
+          </div>
+          <div id="slots-save-hint" class="slots-save-hint">
+            Saves the current expedition to a dedicated local slot without overwriting other campaigns.
+          </div>
+        </div>
+
+        <div id="slots-list-container" class="slots-list"></div>
+      </div>
+
+      <div class="stage-footer">
+        <div class="footer-actions slots-io-actions">
+          <button id="btn-slots-export-current" class="secondary-btn" type="button">
+            EXPORT .JSON
+          </button>
+          <button id="btn-slots-import-json" class="secondary-btn" type="button">
+            IMPORT .JSON
+          </button>
+        </div>
+        <button id="btn-slots-footer-close" class="secondary-btn" type="button">
+          CLOSE
+        </button>
+      </div>
+    </div>
+  </div>
+</body>
+
+</html>
