@@ -2416,7 +2416,7 @@ export const UIController = (function createUIController() {
         if (elBtnFeedbackEmail) {
             elBtnFeedbackEmail.setAttribute(
                 'href',
-                `mailto:bitshift.works@gmail.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+                `mailto:support@bitshiftworks.com?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
             );
         }
         return body;
