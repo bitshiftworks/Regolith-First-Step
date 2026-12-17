@@ -15,7 +15,7 @@ export const TERRODYNE_MEMOS = Object.freeze([
         classification: 'OPS DIRECTIVE · MANDATORY',
         subject: 'Touchdown Confirmed — Surface Station Charlie Charter & Mass-Budget Notes',
         body: [
-            'Telemetry confirms nominal descent and RTG spin-up at your assigned South Pole sector. Effective immediately, this outpost is logged in corporate ledgers as SURFACE_STATION_CHARLIE.',
+            'Telemetry confirms nominal descent and RTG spin-up at your assigned {{SECTOR}} sector. Effective immediately, this outpost is logged in corporate ledgers as SURFACE_STATION_CHARLIE.',
             'Your charter is simple: establish positive power and O2 margin, map the immediate 20×20 perimeter, and prepare the site for bulk regolith and cryo-propellant production. Resupply mass is billed directly against division equity—sinter locally wherever possible.',
             'Hardware note from Avionics: to stay 14 kg under TLI mass ceiling, the redundant optical diagnostic bus was pulled prior to fairing encapsulation. Your Lander Hub retains the legacy 9600-baud out-of-band serial relay for emergency baseboard recovery. Do not alter jumper straps; Engineering will rotate it out during Phase II.',
         ],
@@ -70,7 +70,7 @@ export const TERRODYNE_MEMOS = Object.freeze([
         subject: 'Industrial Grid Online — 50×50 Clearance & Project Vanguard Allocation',
         body: [
             'Your sintered road network, multi-tank storage suite, and autonomous haulage throughput just moved Surface Station Charlie from "research outpost" to a Tier-A revenue asset. Perimeter clearance is widened to 50×50, with Ag Hangar blueprints and Heavy Crater Grading unlocked.',
-            'Between us: the Board did not fund a South Pole industrial hub purely for Mars transit optics. Terrodyne just won the primary structural and propellant supply contract for Project Vanguard—a permanent orbital drydock now laying keel in high cislunar orbit.',
+            'Between us: the Board did not fund a {{SECTOR}} industrial hub purely for Mars transit optics. Terrodyne just won the primary structural and propellant supply contract for Project Vanguard—a permanent orbital drydock now laying keel in high cislunar orbit.',
             'Every ton of refined regolith and cracked LH2/LOX you stockpile moves Vanguard ahead of schedule. Keep the extractors fed; we will worry about software debt after orbital assembly is locked in.',
         ],
         telemetryFootnote:

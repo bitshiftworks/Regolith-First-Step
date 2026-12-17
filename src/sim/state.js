@@ -39,6 +39,7 @@ export const GameState = {
         hoverSiteId: null,
         cursorLatDeg: null,
         cursorLonDeg: null,
+        hoverCrater: null,
         craftOrbitAngle: 0.8,
         transitionFlash: 0,
     },

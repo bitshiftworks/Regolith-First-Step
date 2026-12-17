@@ -13,6 +13,107 @@ export const DEFAULT_RIM_BUFFER = 0.65;
 export const MAX_GRADABLE_RADIUS = 2.5;
 export const CRATER_GRADE_MIN_TIER = 4;
 
+// Real IAU local lunar craters mapped to each landing zone
+export const SITE_SURFACE_CRATERS = Object.freeze({
+    'south-pole-rim': [
+        { name: 'Shackleton', refDiameterKm: 21, note: 'Permanently shadowed polar rim · high water-ice concentration' },
+        { name: 'Shoemaker', refDiameterKm: 51, note: 'Deep PSR cold trap · steep anorthosite rimwall' },
+        { name: 'Faustini', refDiameterKm: 39, note: 'Fractured polar highland floor · volatile-bearing shadow' },
+        { name: 'Haworth', refDiameterKm: 51, note: 'Ancient pre-Nectarian basin · perpetual thermal shadow' },
+        { name: 'De Gerlache', refDiameterKm: 32, note: 'Steep-walled polar depression · rugged ejecta apron' },
+        { name: 'Sverdrup', refDiameterKm: 33, note: 'Jagged rim overhang · steep talus slope' },
+        { name: 'Slater', refDiameterKm: 24, note: 'Shadowed south polar pit · fractured impact breccia' },
+        { name: 'Malapert', refDiameterKm: 69, note: 'High-elevation massif flank · dense boulder field' },
+        { name: 'Cabeus', refDiameterKm: 98, note: 'Hydrogen-rich polar floor · deep regolith cold trap' },
+        { name: 'Nobile', refDiameterKm: 73, note: 'Broad polar rimwall · terraced anorthositic bench' },
+    ],
+    'mid-latitudes-mare': [
+        { name: 'Maskelyne', refDiameterKm: 23, note: 'Terraced mare basalt crater · sharp ejecta rim' },
+        { name: 'Sabine', refDiameterKm: 30, note: 'Floor-fractured twin basin · unstable regolith slump' },
+        { name: 'Ritter', refDiameterKm: 29, note: 'Concentric inner terraces · basaltic wall blocks' },
+        { name: 'Cauchy', refDiameterKm: 12, note: 'Sharp-rimmed impact pit · rille-adjacent fracture zone' },
+        { name: 'Jansen', refDiameterKm: 23, note: 'Lava-flooded ghost crater · low-albedo basalt floor' },
+        { name: 'Arago', refDiameterKm: 26, note: 'Volcanic dome flank · rugged sintered rimrock' },
+        { name: 'Ross', refDiameterKm: 24, note: 'High-titanium mare impact · steep bowl gradient' },
+        { name: 'Maclear', refDiameterKm: 20, note: 'Flooded mare depression · thin basalt rim' },
+        { name: 'Sinas', refDiameterKm: 12, note: 'Crisp bowl-shaped mare puncture · loose scree' },
+        { name: 'Carrel', refDiameterKm: 16, note: 'Distorted mare impact · fractured basalt bench' },
+    ],
+    'far-side-basin': [
+        { name: 'Von Kármán', refDiameterKm: 186, note: 'Basalt-flooded SPA basin floor · deep regolith mantle' },
+        { name: 'Finsen', refDiameterKm: 72, note: 'Fresh rayed impact · steep central-peak ejecta' },
+        { name: 'Alder', refDiameterKm: 77, note: 'Terraced far-side rimwall · heavy highland breccia' },
+        { name: 'Leibnitz', refDiameterKm: 245, note: 'Pre-Nectarian walled plain · fractured floor ridge' },
+        { name: 'Boyle', refDiameterKm: 57, note: 'Rough highland ejecta blanket · uneven grade' },
+        { name: 'Hess', refDiameterKm: 88, note: 'Eroded SPA floor depression · loose boulder scree' },
+        { name: 'Abbe', refDiameterKm: 66, note: 'Rim-breached southern pit · high-slope wall' },
+        { name: 'Bose', refDiameterKm: 91, note: 'Worn far-side ring · concentric inner slump blocks' },
+        { name: 'Bhabha', refDiameterKm: 64, note: 'Terraced highland crater · central massif outcrop' },
+        { name: 'Poincaré', refDiameterKm: 319, note: 'Deep crustal excavation · exposed lower-mantle rock' },
+    ],
+});
+
+// Authentic IAU satellite crater letters (omits I and O)
+const SATELLITE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+function resolveSiteCatalog(siteId) {
+    const id = String(siteId || 'south-pole-rim').toLowerCase();
+    if (SITE_SURFACE_CRATERS[id]) return SITE_SURFACE_CRATERS[id];
+    if (id.includes('mare') || id === 'lz-02') return SITE_SURFACE_CRATERS['mid-latitudes-mare'];
+    if (id.includes('far') || id.includes('spa') || id === 'lz-03') return SITE_SURFACE_CRATERS['far-side-basin'];
+    return SITE_SURFACE_CRATERS['south-pole-rim'];
+}
+
+/**
+ * Stamps deterministic IAU crater names onto a crater array.
+ * Gives primary names to Tier 1 starter landmarks first, then largest bowls;
+ * assigns IAU satellite letter designations (e.g. "Shackleton A") to smaller pits.
+ * Safe to call on legacy saved crater arrays.
+ */
+export function ensureCraterNames(craters, siteId) {
+    if (!Array.isArray(craters) || craters.length === 0) return craters;
+    if (craters.every((c) => c && typeof c.name === 'string' && c.name.length > 0)) {
+        return craters;
+    }
+
+    const catalog = resolveSiteCatalog(siteId);
+    const ranked = craters
+        .map((c, idx) => ({ c, idx }))
+        .sort((a, b) => {
+            const aT1 = a.c.tier === 1 ? 0 : 1;
+            const bT1 = b.c.tier === 1 ? 0 : 1;
+            if (aT1 !== bT1) return aT1 - bT1;
+            if (b.c.radius !== a.c.radius) return b.c.radius - a.c.radius;
+            return a.idx - b.idx;
+        });
+
+    for (let rank = 0; rank < ranked.length; rank++) {
+        const crater = ranked[rank].c;
+        if (rank < catalog.length) {
+            const entry = catalog[rank];
+            crater.name = entry.name;
+            crater.refDiameterKm = entry.refDiameterKm;
+            crater.geologyNote = entry.note;
+            crater.isPrimary = true;
+        } else {
+            const satOffset = rank - catalog.length;
+            const parent = catalog[satOffset % catalog.length];
+            const letter = SATELLITE_LETTERS[Math.floor(satOffset / catalog.length) % SATELLITE_LETTERS.length];
+            crater.name = `${parent.name} ${letter}`;
+            crater.refDiameterKm = Math.max(1, Math.round(parent.refDiameterKm * 0.16));
+            crater.geologyNote = `Secondary satellite impact near ${parent.name} ejecta apron`;
+            crater.isPrimary = false;
+        }
+    }
+
+    return craters;
+}
+
+export function getCraterDisplayName(crater) {
+    if (!crater) return 'Impact Crater';
+    return crater.name ? `${crater.name} Crater` : 'Impact Crater';
+}
+
 // Deterministic PRNG so each Landing Zone has a distinct, repeatable crater field
 function hashString(str) {
     let h = 2166136261 >>> 0;
@@ -133,6 +234,7 @@ export function generateWorldCraters(siteId) {
         }
     });
 
+    ensureCraterNames(craters, siteId);
     return craters;
 }
 

@@ -31,6 +31,7 @@ import {
     isTileBlockedByCrater,
     isFootprintBlockedByCrater,
     isTileInCraterRimAnnulus,
+    ensureCraterNames,
 } from '../sim/craters.js';
 
 import { rebuildLogisticsGraph, findRoverPath } from '../sim/logisticsGraph.js';
@@ -505,6 +506,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         // Single-source-of-truth immutable world craters (multi-tile bowls + unstable rim buffers)
         const craters = Array.isArray(b.craters) ? b.craters : [];
+        ensureCraterNames(craters, siteId);
         for (let i = 0; i < craters.length; i++) {
             const c = craters[i];
             const cx = TERRAIN_PAD + c.cx * TILE_SIZE;
@@ -588,6 +590,24 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             tctx.beginPath();
             tctx.arc(cx, cy, cr + 1.2, litAngle - 1.1, litAngle + 1.1);
             tctx.stroke();
+
+            // Subtle cartographic crater label stamped into terrain (stays hidden under Fog of War)
+            if (c.name) {
+                tctx.save();
+                tctx.font = c.isPrimary
+                    ? '600 10px "IBM Plex Mono", monospace'
+                    : '500 9px "IBM Plex Mono", monospace';
+                tctx.textAlign = 'center';
+                tctx.textBaseline = 'middle';
+                tctx.fillStyle = c.isPrimary
+                    ? 'rgba(226, 232, 240, 0.72)'
+                    : 'rgba(148, 198, 214, 0.52)';
+                tctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+                tctx.shadowBlur = 4;
+                tctx.fillText(c.name.toUpperCase(), cx, cy);
+                tctx.restore();
+            }
+
         }
 
         // Small scattered angular basalt boulders on clear tiles
@@ -639,6 +659,16 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         if (!b || col < 0 || col >= b.cols || row < 0 || row >= b.rows) return false;
         return isTileBlockedByCrater(col, row, b.craters);
     }
+
+    function getCraterAt(col, row) {
+        const b = GameState.builder;
+        if (!b || col < 0 || col >= b.cols || row < 0 || row >= b.rows) return null;
+        const siteId =
+            b.siteId || (GameState.committedSite && GameState.committedSite.id) || 'south-pole-rim';
+        ensureCraterNames(b.craters, siteId);
+        return getCraterBlockingTile(col, row, b.craters);
+    }
+
 
     function ensureTilesArray() {
         const b = GameState.builder;
@@ -983,9 +1013,14 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         b.ripples.push({ x: padPos.x, y: padPos.y, age: 0, maxAge: 2.0, color: '#fbbf24' });
         spawnRegolithDust(padPos.x, padPos.y, 26, 2.8, 'rgba(251, 191, 36, 0.55)');
         AudioFX.playCommit();
+
+        const siteId =
+            b.siteId || (GameState.committedSite && GameState.committedSite.id);
+        const zone = LANDING_ZONES.find((z) => z.id === siteId);
+
         GameState.showToast(
             'IGNITION · MTV-01 TRANS-MARS INJECTION!',
-            'Main cryo engines at 100% thrust! Mars Transfer Vehicle clearing Lunar South Pole tower!',
+            `Main cryo engines at 100% thrust! Mars Transfer Vehicle clearing ${zone ? zone.name : 'Lunar'} launch tower!`,
             'emerald',
             7.0
         );
@@ -9909,6 +9944,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         getCraterGradeInfo,
         startCraterGrading,
         isCraterTile,
+        getCraterAt,
         isTilePrepped,
         getSitePrepJobAt,
         isTier2Unlocked,

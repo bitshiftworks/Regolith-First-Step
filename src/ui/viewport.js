@@ -93,15 +93,18 @@ export const ViewportController = (function createViewportController() {
         if (surface) {
             GameState.orbit.cursorLatDeg = surface.latDeg;
             GameState.orbit.cursorLonDeg = surface.lonDeg;
+            GameState.orbit.hoverCrater = OrbitRenderer.findNamedCraterAt(mx, my);
             canvas.classList.toggle('is-targeting', Boolean(hit));
             return;
         }
 
         canvas.classList.remove('is-targeting');
+        GameState.orbit.hoverCrater = null;
         const selected = LANDING_ZONES.find((z) => z.id === GameState.selectedSiteId);
         GameState.orbit.cursorLatDeg = selected ? selected.latDeg : null;
         GameState.orbit.cursorLonDeg = selected ? selected.lonDeg : null;
     }
+
 
     canvas.addEventListener('pointerdown', (e) => {
         const rect = canvas.getBoundingClientRect();

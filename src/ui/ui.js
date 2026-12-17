@@ -246,9 +246,22 @@ export const UIController = (function createUIController() {
     const elBtnCommsAck = document.getElementById('btn-comms-ack');
 
     let activeCommsMemoId = null;
-    let pausedByCommsModal = false;
     let pausedByMilestonesModal = false;
     let lastCommsRenderSig = '';
+
+    const SECTOR_PROSE_NAMES = {
+        'LZ-01': 'South Pole',
+        'LZ-02': 'Mid-Latitude Mare',
+        'LZ-03': 'Far Side',
+    };
+
+    function formatMemoCopy(text) {
+        const zone = LANDING_ZONES.find((z) => z.id === GameState.selectedSiteId);
+        const sectorName = zone
+            ? (SECTOR_PROSE_NAMES[zone.code] || zone.name)
+            : 'Lunar';
+        return String(text).replaceAll('{{SECTOR}}', sectorName);
+    }
 
     function renderCommsModal() {
         if (!elCommsMemoList || !elCommsMemoReader) return;
@@ -262,7 +275,7 @@ export const UIController = (function createUIController() {
         const readList = comms.readIds || [];
         const current = unlocked.find((m) => m.id === activeCommsMemoId) || unlocked[unlocked.length - 1];
 
-        const renderSig = `${current.id}|${unlocked.map((m) => m.id).join(',')}|${readList.join(',')}`;
+        const renderSig = `${GameState.selectedSiteId || ''}|${current.id}|${unlocked.map((m) => m.id).join(',')}|${readList.join(',')}`;
         if (renderSig === lastCommsRenderSig) return;
         lastCommsRenderSig = renderSig;
 
@@ -280,13 +293,13 @@ export const UIController = (function createUIController() {
                       <span>${m.code}</span>
                       ${isUnread ? '<span class="comms-unread-dot" aria-label="Unread"></span>' : ''}
                     </div>
-                    <span class="comms-memo-tab-sub">${m.subject}</span>
+                    <span class="comms-memo-tab-sub">${formatMemoCopy(m.subject)}</span>
                   </button>
                 `;
             })
             .join('');
 
-        const paragraphsHtml = (current.body || []).map((p) => `<p>${p}</p>`).join('');
+        const paragraphsHtml = (current.body || []).map((p) => `<p>${formatMemoCopy(p)}</p>`).join('');
         elCommsMemoReader.innerHTML = `
           <div class="comms-meta-grid">
             <div class="comms-meta-item"><span>FROM</span><strong>${current.from}</strong></div>
@@ -294,14 +307,28 @@ export const UIController = (function createUIController() {
             <div class="comms-meta-item"><span>CHANNEL</span><strong>${current.channel}</strong></div>
             <div class="comms-meta-item is-class"><span>CLASSIFICATION</span><strong>${current.classification}</strong></div>
           </div>
-          <h3 class="comms-subject">${current.subject}</h3>
+          <h3 class="comms-subject">${formatMemoCopy(current.subject)}</h3>
           <div class="comms-body-text">${paragraphsHtml}</div>
           <div class="comms-telemetry-foot">${current.telemetryFootnote}</div>
         `;
     }
 
+
+    let pausedByCommsModal = false; // keep this once near pausedByMilestonesModal (skip if already declared)
+
+    function syncModalPauseBadges() {
+        const showPaused =
+            GameState.phase === 'MANIFEST' ||
+            (GameState.phase === 'BASE_BUILDER' && GameState.builder.paused);
+
+        document.querySelectorAll('[data-sim-paused-badge]').forEach((el) => {
+            el.classList.toggle('is-hidden', !showPaused);
+        });
+    }
+
     function openCommsModal(targetMemoId = null) {
         if (!elCommsModalBackdrop) return;
+
         const comms = BaseBuilderEngine.getCommsState();
         if (!comms.unlocked || comms.unlocked.length === 0) return;
 
@@ -322,10 +349,12 @@ export const UIController = (function createUIController() {
                 BaseBuilderEngine.togglePause(true);
             }
         }
+        syncModalPauseBadges();
         BaseBuilderEngine.markMemoRead(activeCommsMemoId);
         renderCommsModal();
         AudioFX.playSelect();
     }
+
 
     function closeCommsModal() {
         if (!elCommsModalBackdrop || elCommsModalBackdrop.classList.contains('is-hidden')) return;
@@ -364,6 +393,7 @@ export const UIController = (function createUIController() {
                 openCommsModal(pendingId);
             }
         } else if (commsOpen) {
+            syncModalPauseBadges();
             renderCommsModal();
         }
     }
@@ -1786,10 +1816,14 @@ export const UIController = (function createUIController() {
             }
 
             const code = BaseBuilderEngine.coordCode(col, row);
-            const isCrater = BaseBuilderEngine.isCraterTile(col, row);
+            const crater = BaseBuilderEngine.getCraterAt
+                ? BaseBuilderEngine.getCraterAt(col, row)
+                : null;
+            const isCrater = Boolean(crater) || BaseBuilderEngine.isCraterTile(col, row);
             const isPrepped = BaseBuilderEngine.isTilePrepped(col, row);
             const prepJob = BaseBuilderEngine.getSitePrepJobAt(col, row);
             const tier2Unlocked = BaseBuilderEngine.isTier2Unlocked();
+
 
             elStructInspectCoord.textContent = code;
             elStructInspectCard.classList.remove('is-worn', 'is-relay');
@@ -1820,12 +1854,28 @@ export const UIController = (function createUIController() {
                 elBtnTilePrep.classList.add('is-hidden');
                 elStructInspectActions.classList.add('is-hidden');
             } else if (isCrater) {
-                elStructInspectTitle.textContent = 'Cratered Terrain';
+                elStructInspectTitle.textContent =
+                    crater && crater.name ? `${crater.name} Crater` : 'Cratered Terrain';
                 elStructCondRow.classList.add('is-hidden');
-                elStructInspectDesc.textContent =
-                    'Impact crater depression detected. Uneven ground cannot be graded for a Landing Pad — choose surveyed clear flat terrain instead.';
+
+                if (crater) {
+                    const gradable = crater.radius <= 2.5;
+                    const tier = b.activeTier || 1;
+                    const gradeHint = gradable
+                        ? tier >= 4
+                            ? 'Small bowl (≤ 2.5 tiles) — eligible for Heavy Crater Grading.'
+                            : 'Small bowl (≤ 2.5 tiles) — unlock Tier 4 Heavy Crater Grading to level, or route roads around the rim.'
+                        : 'Major impact basin (> 2.5 tiles) — permanent terrain obstacle; route Sintered Roads around the exclusion rim.';
+                    const geology = crater.geologyNote ? `${crater.geologyNote}. ` : '';
+                    elStructInspectDesc.textContent = `${geology}${gradeHint}`;
+                } else {
+                    elStructInspectDesc.textContent =
+                        'Impact crater depression detected. Uneven ground cannot be graded for a Landing Pad — choose surveyed clear flat terrain instead.';
+                }
+
                 elBtnTilePrep.classList.add('is-hidden');
                 elStructInspectActions.classList.add('is-hidden');
+
             } else {
                 elStructInspectTitle.textContent = 'Surveyed Flat Terrain';
                 elStructCondRow.classList.add('is-hidden');
@@ -2213,12 +2263,15 @@ export const UIController = (function createUIController() {
     function openMilestonesModal() {
         BaseBuilderEngine.markMilestonesSeen();
         renderMilestonesModal();
+
         if (GameState.phase === 'BASE_BUILDER' && !GameState.builder.lifeSupport.colonyLost) {
             if (!GameState.builder.paused) {
                 pausedByMilestonesModal = true;
                 BaseBuilderEngine.togglePause(true);
             }
         }
+        syncModalPauseBadges();
+
         AudioFX.playSelect();
         elMilestonesUi.classList.remove('is-hidden');
         requestAnimationFrame(() => elMilestonesUi.classList.add('is-visible'));
@@ -2234,11 +2287,79 @@ export const UIController = (function createUIController() {
                 BaseBuilderEngine.togglePause(false);
             }
         }
+        syncModalPauseBadges();
     }
+
 
     document.getElementById('btn-milestones-close-x')?.addEventListener('click', () => {
         closeMilestonesModal();
     });
+
+    document.getElementById('btn-manifest-close-x')?.addEventListener('click', () => {
+        document.getElementById('btn-replay-prologue')?.click();
+    });
+
+    const elOrbitPanel = document.querySelector('#orbit-ui .inspector-panel');
+    const elOrbitInspectorBody = document.getElementById('inspector-body');
+    const elOrbitFooter = document.querySelector('#orbit-ui .inspector-footer');
+    const elOrbitScrollHint = document.getElementById('orbit-scroll-hint');
+    const elBtnOrbitScrollDown = document.getElementById('btn-orbit-scroll-down');
+
+    if (elOrbitFooter && getComputedStyle(elOrbitFooter).position === 'static') {
+        elOrbitFooter.style.position = 'relative';
+    }
+
+    function getOrbitScrollTarget() {
+        const bodyScrolls =
+            elOrbitInspectorBody &&
+            elOrbitInspectorBody.scrollHeight - elOrbitInspectorBody.clientHeight > 12;
+        if (bodyScrolls) return elOrbitInspectorBody;
+
+        const panelScrolls =
+            elOrbitPanel &&
+            elOrbitPanel.scrollHeight - elOrbitPanel.clientHeight > 12;
+        return panelScrolls ? elOrbitPanel : null;
+    }
+
+    function syncOrbitScrollHint() {
+        if (!elOrbitScrollHint) return;
+        if (!GameState.selectedSiteId) {
+            elOrbitScrollHint.classList.remove('is-visible');
+            return;
+        }
+
+        const target = getOrbitScrollTarget();
+        if (!target) {
+            elOrbitScrollHint.classList.remove('is-visible');
+            return;
+        }
+
+        const remaining = target.scrollHeight - target.clientHeight - target.scrollTop;
+        elOrbitScrollHint.classList.toggle('is-visible', remaining > 12);
+    }
+
+    elBtnOrbitScrollDown?.addEventListener('click', () => {
+        const target = getOrbitScrollTarget();
+        if (target) {
+            target.scrollBy({ top: 240, behavior: 'smooth' });
+        }
+    });
+
+    elOrbitPanel?.addEventListener('scroll', syncOrbitScrollHint, { passive: true });
+    elOrbitInspectorBody?.addEventListener('scroll', syncOrbitScrollHint, { passive: true });
+    window.addEventListener('resize', syncOrbitScrollHint);
+
+    if (elOrbitPanel) {
+        new MutationObserver(() => requestAnimationFrame(syncOrbitScrollHint)).observe(
+            elOrbitPanel,
+            { childList: true, subtree: true }
+        );
+    }
+
+    requestAnimationFrame(syncOrbitScrollHint);
+
+
+
 
     /* --- PLAYTESTER FEEDBACK MODAL (PURE CLIENT-SIDE, ZERO APIs) --- */
     let feedbackCategory = 'BUG';
@@ -2850,6 +2971,7 @@ export const UIController = (function createUIController() {
 
     function updateLiveReadouts(timeSec) {
         elMet.textContent = formatMET(GameState.metSeconds);
+        syncModalPauseBadges();
 
         // Auto-dismiss expired mission toast in any phase
         if (GameState.toast.visible && performance.now() > GameState.toast.expiresAt) {
@@ -3625,18 +3747,19 @@ export const UIController = (function createUIController() {
             // Keep Build Bar affordability live as regolith accumulates
             renderBaseBuilderStatic();
         } else {
-            // Live open-window countdown (or CME Comms Blackout notice) inside Manifest header during recurring colony charters
-            if (
+            const isColonyCharter =
                 GameState.phase === 'MANIFEST' &&
-                GameState.manifest.returnPhase === 'BASE_BUILDER' &&
-                GameState.builder.resupply.state === 'OPEN'
-            ) {
+                GameState.manifest.returnPhase === 'BASE_BUILDER';
+
+            // Live open-window countdown (or CME Comms Blackout notice) inside Manifest header during recurring colony charters
+            if (isColonyCharter && GameState.builder.resupply.state === 'OPEN') {
                 const sfM = GameState.builder.solarFlare;
+                const pauseTag = GameState.builder.paused ? ' · SIM PAUSED' : '';
                 if (sfM && sfM.state === 'ACTIVE') {
                     elManifestKicker.textContent = `COMMS BLACKOUT · CME STORM ${formatSecClock(sfM.phaseRemainingSec)} (WINDOW PAUSED)`;
                     renderManifestTotals();
                 } else {
-                    elManifestKicker.textContent = `COLONY RESUPPLY CHARTER · WINDOW CLOSES IN ${formatSecClock(GameState.builder.resupply.timeRemainingSec)}`;
+                    elManifestKicker.textContent = `COLONY RESUPPLY CHARTER · WINDOW CLOSES IN ${formatSecClock(GameState.builder.resupply.timeRemainingSec)}${pauseTag}`;
                     if (elBtnLockLaunch.textContent === 'COMMS BLACKOUT — CME STORM') {
                         elBtnLockLaunch.textContent = 'CHARTER RESUPPLY ROCKET';
                         renderManifestTotals();
@@ -3646,68 +3769,87 @@ export const UIController = (function createUIController() {
                 }
             }
 
-            // Orbital / Manifest bus telemetry
-            const powerNow = 12.4 + Math.sin(timeSec * 0.7) * 0.14;
-            const powerPct = (powerNow / GameState.telemetry.powerMaxKw) * 100;
+            if (!isColonyCharter) {
+                // Orbital / Launch #1 pre-colony bus telemetry
+                const powerNow = 12.4 + Math.sin(timeSec * 0.7) * 0.14;
+                const powerPct = (powerNow / GameState.telemetry.powerMaxKw) * 100;
 
-            elPowerLabel.textContent = 'PWR';
-            elPowerVal.textContent = `${powerNow.toFixed(1)}`;
-            applyHudTelemetryTrend(
-                elPowerMetric,
-                elPowerVal,
-                elPowerUnit,
-                elPowerBar,
-                powerPct,
-                0,
-                '/ 15.0 kW',
-                false,
-                false
-            );
+                elPowerLabel.textContent = 'PWR';
+                elPowerVal.textContent = `${powerNow.toFixed(1)}`;
+                applyHudTelemetryTrend(
+                    elPowerMetric,
+                    elPowerVal,
+                    elPowerUnit,
+                    elPowerBar,
+                    powerPct,
+                    0,
+                    '/ 15.0 kW',
+                    false,
+                    false
+                );
 
-            const o2Now = Math.max(
-                95.0,
-                99.4 - GameState.metSeconds * 0.0002 + Math.cos(timeSec * 0.4) * 0.03
-            );
-            elO2Label.textContent = 'O2';
-            elO2Val.textContent = `${o2Now.toFixed(1)}%`;
-            applyHudTelemetryTrend(
-                elO2Metric,
-                elO2Val,
-                elO2Unit,
-                elO2Bar,
-                o2Now,
-                0,
-                `${GameState.telemetry.o2Hours}h`,
-                false,
-                false
-            );
+                const o2Now = Math.max(
+                    95.0,
+                    99.4 - GameState.metSeconds * 0.0002 + Math.cos(timeSec * 0.4) * 0.03
+                );
+                elO2Label.textContent = 'O2';
+                elO2Val.textContent = `${o2Now.toFixed(1)}%`;
+                applyHudTelemetryTrend(
+                    elO2Metric,
+                    elO2Val,
+                    elO2Unit,
+                    elO2Bar,
+                    o2Now,
+                    0,
+                    `${GameState.telemetry.o2Hours}h`,
+                    false,
+                    false
+                );
 
-            elFoodLabel.textContent = 'FOOD';
-            elFoodVal.textContent = '100%';
-            applyHudTelemetryTrend(
-                elFoodMetric,
-                elFoodVal,
-                elFoodUnit,
-                elFoodBar,
-                100,
-                0,
-                'STBY',
-                false,
-                false
-            );
+                elFoodLabel.textContent = 'FOOD';
+                elFoodVal.textContent = '100%';
+                applyHudTelemetryTrend(
+                    elFoodMetric,
+                    elFoodVal,
+                    elFoodUnit,
+                    elFoodBar,
+                    100,
+                    0,
+                    'STBY',
+                    false,
+                    false
+                );
+            }
 
             if (
                 GameState.orbit.cursorLatDeg !== null &&
                 GameState.orbit.cursorLonDeg !== null
             ) {
-                elCursorCoords.textContent = formatLatLon(
+                const coords = formatLatLon(
                     GameState.orbit.cursorLatDeg,
                     GameState.orbit.cursorLonDeg
                 );
+                const crater = GameState.orbit.hoverCrater;
+                if (crater) {
+                    elCursorCoords.textContent =
+                        window.innerWidth <= 820
+                            ? `${crater.name.toUpperCase()} · ${crater.diameterKm}KM`
+                            : `${coords} · ${crater.name.toUpperCase()} (${crater.diameterKm} KM)`;
+                } else {
+                    elCursorCoords.textContent = coords;
+                }
             } else {
                 elCursorCoords.textContent = '---° · ---°';
             }
         }
+
+        const manifestCloseX = document.getElementById('btn-manifest-close-x');
+        if (manifestCloseX) {
+            const canReturn = GameState.manifest.returnPhase === 'BASE_BUILDER';
+            manifestCloseX.classList.toggle('is-hidden', !canReturn);
+        }
+
+
     }
 
     // Wire controls

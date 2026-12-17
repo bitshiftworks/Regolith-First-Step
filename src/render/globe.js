@@ -85,27 +85,111 @@ export const OrbitRenderer = (function createOrbitRenderer() {
         }));
     }
 
-    const CRATERS = [
-        { lat: -43.3, lon: -11.2, r: 0.075, depth: 0.92, rays: buildRayProfile(true) },
-        { lat: 9.6, lon: -20.1, r: 0.082, depth: 0.88, rays: buildRayProfile(true) },
-        { lat: -74.0, lon: 22.0, r: 0.068, depth: 0.96, rays: null },
-        { lat: -34.0, lon: 176.0, r: 0.095, depth: 0.88, rays: null },
-        { lat: 23.7, lon: -47.4, r: 0.052, depth: 0.84, rays: buildRayProfile(true) },
-        { lat: -18.0, lon: 130.0, r: 0.085, depth: 0.82, rays: null },
+    // Real IAU lunar craters (selenographic lat/lon in degrees, diameter in km)
+    const NAMED_CRATERS = [
+        // Iconic Nearside Rayed & Terraced Craters
+        { name: 'Tycho', lat: -43.3, lon: -11.4, diameterKm: 85, depth: 0.94, rays: true },
+        { name: 'Copernicus', lat: 9.6, lon: -20.1, diameterKm: 93, depth: 0.90, rays: true },
+        { name: 'Aristarchus', lat: 23.7, lon: -47.5, diameterKm: 40, depth: 0.88, rays: true },
+        { name: 'Kepler', lat: 8.1, lon: -38.0, diameterKm: 32, depth: 0.84, rays: true },
+        { name: 'Theophilus', lat: -11.4, lon: 26.4, diameterKm: 100, depth: 0.90, rays: true },
+        { name: 'Langrenus', lat: -8.9, lon: 60.9, diameterKm: 132, depth: 0.88, rays: true },
+        { name: 'Proclus', lat: 16.1, lon: 46.8, diameterKm: 28, depth: 0.86, rays: true },
+        { name: 'Aristillus', lat: 33.9, lon: 1.2, diameterKm: 55, depth: 0.85, rays: true },
+
+        // Major Nearside Walled Plains & Lava-Flooded Basins
+        { name: 'Bailly', lat: -66.8, lon: -68.9, diameterKm: 300, depth: 0.82, rays: false },
+        { name: 'Clavius', lat: -58.4, lon: -14.4, diameterKm: 231, depth: 0.88, rays: false },
+        { name: 'Schickard', lat: -44.4, lon: -55.1, diameterKm: 212, depth: 0.72, rays: false, darkFloor: true },
+        { name: 'Humboldt', lat: -27.0, lon: 80.9, diameterKm: 207, depth: 0.82, rays: false },
+        { name: 'Janssen', lat: -44.9, lon: 41.5, diameterKm: 201, depth: 0.76, rays: false },
+        { name: 'Petavius', lat: -25.3, lon: 60.4, diameterKm: 184, depth: 0.86, rays: false },
+        { name: 'Grimaldi', lat: -5.2, lon: -68.6, diameterKm: 173, depth: 0.70, rays: false, darkFloor: true },
+        { name: 'Maginus', lat: -50.0, lon: -6.0, diameterKm: 156, depth: 0.80, rays: false },
+        { name: 'Ptolemaeus', lat: -9.2, lon: -1.8, diameterKm: 154, depth: 0.72, rays: false },
+        { name: 'Longomontanus', lat: -49.5, lon: -21.7, diameterKm: 145, depth: 0.80, rays: false },
+        { name: 'Cleomedes', lat: 27.7, lon: 55.5, diameterKm: 131, depth: 0.78, rays: false },
+        { name: 'Endymion', lat: 53.9, lon: 57.0, diameterKm: 122, depth: 0.76, rays: false, darkFloor: true },
+        { name: 'Alphonsus', lat: -13.4, lon: -2.8, diameterKm: 119, depth: 0.78, rays: false },
+        { name: 'Moretus', lat: -70.6, lon: -5.8, diameterKm: 114, depth: 0.86, rays: false },
+        { name: 'Gassendi', lat: -17.5, lon: -39.9, diameterKm: 111, depth: 0.80, rays: false },
+        { name: 'Plato', lat: 51.6, lon: -9.3, diameterKm: 101, depth: 0.76, rays: false, darkFloor: true },
+        { name: 'Arzachel', lat: -18.2, lon: -1.9, diameterKm: 97, depth: 0.84, rays: false },
+        { name: 'Posidonius', lat: 31.8, lon: 29.9, diameterKm: 95, depth: 0.74, rays: false },
+        { name: 'Atlas', lat: 46.7, lon: 44.4, diameterKm: 87, depth: 0.82, rays: false },
+        { name: 'Archimedes', lat: 29.7, lon: -4.0, diameterKm: 81, depth: 0.74, rays: false, darkFloor: true },
+
+        // South Pole & Far Side / South Pole-Aitken Basin
+        { name: 'Shackleton', lat: -89.7, lon: 129.8, diameterKm: 21, depth: 0.96, rays: false },
+        { name: 'Schrödinger', lat: -75.0, lon: 132.4, diameterKm: 316, depth: 0.86, rays: false },
+        { name: 'Planck', lat: -57.9, lon: 135.8, diameterKm: 319, depth: 0.80, rays: false },
+        { name: 'Von Kármán', lat: -44.8, lon: 175.9, diameterKm: 186, depth: 0.82, rays: false, darkFloor: true },
+        { name: 'Leibnitz', lat: -38.3, lon: 179.2, diameterKm: 245, depth: 0.82, rays: false },
+        { name: 'Apollo', lat: -36.1, lon: -151.8, diameterKm: 524, depth: 0.82, rays: false, darkFloor: true },
+        { name: 'Oppenheimer', lat: -35.2, lon: -166.3, diameterKm: 208, depth: 0.80, rays: false },
+        { name: 'Tsiolkovskiy', lat: -20.4, lon: 129.1, diameterKm: 184, depth: 0.88, rays: false, darkFloor: true },
+        { name: 'Gagarin', lat: -20.2, lon: 149.2, diameterKm: 265, depth: 0.78, rays: false },
+        { name: 'Mendeleev', lat: 5.7, lon: 140.9, diameterKm: 313, depth: 0.80, rays: false },
+        { name: 'Korolev', lat: -4.0, lon: -157.4, diameterKm: 437, depth: 0.84, rays: false },
+        { name: 'Hertzsprung', lat: 2.6, lon: -129.2, diameterKm: 536, depth: 0.80, rays: false },
     ];
 
-    for (let i = 0; i < 90; i++) {
+    function kmToGlobeRadius(diameterKm) {
+        // Preserves visual hierarchy from 21 km (Shackleton ~0.023) to 536 km basins (0.155)
+        return Math.min(0.155, Math.max(0.022, Math.pow(diameterKm / 1737.4, 0.62) * 0.36));
+    }
+
+    function angularSeparationRad(lat1Deg, lon1Deg, lat2Deg, lon2Deg) {
+        const p1 = (lat1Deg * Math.PI) / 180;
+        const p2 = (lat2Deg * Math.PI) / 180;
+        const dLon = ((lon2Deg - lon1Deg) * Math.PI) / 180;
+        const cosAngle =
+            Math.sin(p1) * Math.sin(p2) +
+            Math.cos(p1) * Math.cos(p2) * Math.cos(dLon);
+        return Math.acos(Math.max(-1, Math.min(1, cosAngle)));
+    }
+
+    const CRATERS = NAMED_CRATERS.map((c) => ({
+        name: c.name,
+        diameterKm: c.diameterKm,
+        lat: c.lat,
+        lon: c.lon,
+        r: kmToGlobeRadius(c.diameterKm),
+        depth: c.depth,
+        darkFloor: Boolean(c.darkFloor),
+        rays: buildRayProfile(Boolean(c.rays)),
+    }));
+
+    // Fill remaining regolith with smaller secondary craters that never overlap named craters
+    let attempts = 0;
+    while (CRATERS.length < NAMED_CRATERS.length + 60 && attempts < 450) {
+        attempts++;
         const lat = (Math.asin(2 * rand() - 1) * 180) / Math.PI;
         const lon = rand() * 360 - 180;
-        const r = 0.014 + Math.pow(rand(), 2.35) * 0.072;
+        const r = 0.012 + Math.pow(rand(), 2.4) * 0.026;
+
+        const overlaps = CRATERS.some(
+            (existing) => angularSeparationRad(lat, lon, existing.lat, existing.lon) < (r + existing.r) * 1.15
+        );
+        if (overlaps) continue;
+
         CRATERS.push({
+            name: null,
+            diameterKm: null,
             lat,
             lon,
             r,
-            depth: 0.48 + rand() * 0.46,
-            rays: r > 0.068 && rand() > 0.65 ? buildRayProfile(true) : null,
+            depth: 0.45 + rand() * 0.42,
+            darkFloor: false,
+            rays: null,
         });
     }
+
+    // Painter's order: oldest/largest basins first, fresh rayed impacts on top
+    CRATERS.sort((a, b) => {
+        if (Boolean(a.rays) !== Boolean(b.rays)) return a.rays ? 1 : -1;
+        return b.r - a.r;
+    });
 
     const SUN = (function () {
         const sx = -0.68;
@@ -621,6 +705,14 @@ export const OrbitRenderer = (function createOrbitRenderer() {
             ctx.arc(0, 0, rPx * 0.94, 0, Math.PI * 2);
             ctx.fill();
 
+            // Dark lava-flooded basaltic crater floors (Plato, Grimaldi, Von Kármán, Tsiolkovskiy)
+            if (c.darkFloor) {
+                ctx.fillStyle = `rgba(26, 25, 24, ${(0.52 * visAlpha).toFixed(3)})`;
+                ctx.beginPath();
+                ctx.arc(0, 0, rPx * 0.72, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
             // Crisp sunlit rim highlight arc facing incoming solar rays
             ctx.strokeStyle = `rgba(244, 241, 235, ${(0.68 * visAlpha).toFixed(3)})`;
             ctx.lineWidth = Math.max(0.85, rPx * 0.14);
@@ -862,6 +954,24 @@ export const OrbitRenderer = (function createOrbitRenderer() {
         return best;
     }
 
+    function findNamedCraterAt(mx, my) {
+        let best = null;
+        let bestDist = Infinity;
+        for (let i = 0; i < CRATERS.length; i++) {
+            const c = CRATERS[i];
+            if (!c.name) continue;
+            const p = projectSpherePoint(c.lat, c.lon);
+            if (p.z <= 0.15) continue;
+            const hitR = Math.max(12, c.r * moonLayout.radius);
+            const d = Math.hypot(mx - p.sx, my - p.sy);
+            if (d <= hitR && d < bestDist) {
+                bestDist = d;
+                best = { name: c.name, diameterKm: c.diameterKm, lat: c.lat, lon: c.lon };
+            }
+        }
+        return best;
+    }
+
     function update(dt) {
         const orbit = GameState.orbit;
         orbit.craftOrbitAngle = (orbit.craftOrbitAngle + dt * 0.24) % (Math.PI * 2);
@@ -902,6 +1012,7 @@ export const OrbitRenderer = (function createOrbitRenderer() {
         normalizeAngle,
         screenToSphere,
         findMarkerAt,
+        findNamedCraterAt,
         update,
         render,
         drawManifestBackdrop,

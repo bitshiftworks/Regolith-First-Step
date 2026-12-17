@@ -171,6 +171,57 @@ export const LANDING_ZONES = Object.freeze([
     },
 ]);
 
+export const SITE_SURFACE_CRATERS = Object.freeze({
+    'LZ-01': [
+        { name: 'Shackleton', diameterKm: 21, note: 'Permanently shadowed polar rim · high water-ice concentration' },
+        { name: 'Shoemaker', diameterKm: 51, note: 'Deep PSR cold trap · steep anorthosite rimwall' },
+        { name: 'Faustini', diameterKm: 39, note: 'Fractured polar highland floor · volatile-bearing shadow' },
+        { name: 'Haworth', diameterKm: 51, note: 'Ancient pre-Nectarian basin · perpetual thermal shadow' },
+        { name: 'De Gerlache', diameterKm: 32, note: 'Steep-walled polar depression · rugged ejecta apron' },
+        { name: 'Sverdrup', diameterKm: 33, note: 'Jagged rim overhang · ungradeable without heavy prep' },
+        { name: 'Malapert', diameterKm: 69, note: 'High-elevation massif flank · jagged boulder field' },
+        { name: 'Cabeus', diameterKm: 98, note: 'Hydrogen-rich polar floor · deep impact breccia' },
+    ],
+    'LZ-02': [
+        { name: 'Maskelyne', diameterKm: 23, note: 'Terraced mare basalt crater · sharp ejecta rim' },
+        { name: 'Sabine', diameterKm: 30, note: 'Floor-fractured twin basin · unstable regolith slump' },
+        { name: 'Ritter', diameterKm: 29, note: 'Concentric inner terraces · basaltic wall blocks' },
+        { name: 'Cauchy', diameterKm: 12, note: 'Sharp-rimmed impact pit · rille-adjacent fracture zone' },
+        { name: 'Jansen', diameterKm: 23, note: 'Lava-flooded ghost crater · low-albedo basalt floor' },
+        { name: 'Arago', diameterKm: 26, note: 'Volcanic dome flank · rugged sintered rimrock' },
+        { name: 'Ross', diameterKm: 24, note: 'High-titanium mare impact · deep bowl gradient' },
+        { name: 'Sinas', diameterKm: 12, note: 'Crisp bowl-shaped mare puncture · steep talus slope' },
+    ],
+    'LZ-03': [
+        { name: 'Von Kármán', diameterKm: 186, note: 'Basalt-flooded SPA basin floor · deep regolith mantle' },
+        { name: 'Finsen', diameterKm: 72, note: 'Fresh rayed impact · steep central-peak ejecta' },
+        { name: 'Alder', diameterKm: 77, note: 'Terraced far-side rimwall · heavy highland breccia' },
+        { name: 'Leibnitz', diameterKm: 245, note: 'Pre-Nectarian walled plain · fractured floor ridge' },
+        { name: 'Boyle', diameterKm: 57, note: 'Rough highland ejecta blanket · uneven grade' },
+        { name: 'Hess', diameterKm: 88, note: 'Eroded SPA floor depression · loose boulder scree' },
+        { name: 'Abbe', diameterKm: 66, note: 'Rim-breached southern pit · high-slope wall' },
+        { name: 'Poincaré', diameterKm: 319, note: 'Deep crustal excavation · exposed lower-mantle rock' },
+    ],
+});
+
+const SATELLITE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+export function getSurfaceCraterInfo(siteCode, craterIndex) {
+    const catalog = SITE_SURFACE_CRATERS[siteCode] || SITE_SURFACE_CRATERS['LZ-01'];
+    if (craterIndex < catalog.length) {
+        return catalog[craterIndex];
+    }
+    const parent = catalog[craterIndex % catalog.length];
+    const letterIdx = Math.floor(craterIndex / catalog.length) - 1;
+    const suffix = SATELLITE_LETTERS[letterIdx % SATELLITE_LETTERS.length];
+    return {
+        name: `${parent.name} ${suffix}`,
+        diameterKm: Math.max(2, Math.round(parent.diameterKm * 0.18)),
+        note: `Secondary satellite impact crater near ${parent.name} rim`,
+    };
+}
+
+
 /**
  * Flare-damaged precursor fleet templates for Phase 2 (PROLOGUE).
  * Positions are in world units centered on the Lunar Lander (0, 0).

@@ -54,9 +54,11 @@ import { UIController } from './ui/ui.js';
         lastTimestamp = now;
 
         const missionHalted =
+            GameState.phase === 'MANIFEST' ||
             (GameState.phase === 'BASE_BUILDER' &&
                 (GameState.builder.paused || GameState.builder.lifeSupport.colonyLost)) ||
             (GameState.phase === 'HUNKER_DOWN' && GameState.hunker.status === 'FAILED');
+
         if (GameState.phase === 'ORBIT_SELECT') {
             GameState.metSeconds = 0;
         } else if (!missionHalted) {
