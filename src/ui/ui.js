@@ -513,6 +513,7 @@ export const UIController = (function createUIController() {
     const elStructCondVal = document.getElementById('struct-cond-val');
     const elStructCondBar = document.getElementById('struct-cond-bar');
     const elStructInspectDesc = document.getElementById('struct-inspect-desc');
+    const elRoverShelterInspector = document.getElementById('rover-shelter-inspector');
     const elStructInspectActions = document.getElementById('struct-inspect-actions');
     const elBtnStructRepair = document.getElementById('btn-struct-repair');
     const elBtnStructExpand = document.getElementById('btn-struct-expand');
@@ -551,6 +552,7 @@ export const UIController = (function createUIController() {
     const elBtnSurveyPopoverDispatch = document.getElementById('btn-survey-popover-dispatch');
     const elBtnSurveyPopoverRecall = document.getElementById('btn-survey-popover-recall');
     const elSurveyBtnSub = document.getElementById('survey-btn-sub');
+    const elRoverFleetControls = document.getElementById('rover-fleet-controls');
     const elSurveyBtnBarTrack = document.getElementById('survey-btn-bar-track');
     const elSurveyBtnBar = document.getElementById('survey-btn-bar');
     const elBtnBuildDemolish = document.getElementById('btn-build-demolish');
@@ -1574,7 +1576,7 @@ export const UIController = (function createUIController() {
                 elColonySurveyStatus.textContent = 'RECALLING · SAFE MODE';
                 elColonySurveyStatus.style.color = 'var(--accent-amber)';
                 pillText = 'LOCKED — SAFE MODE';
-                popoverStatus = 'LOCKED — SAFE MODE · RETURNING TO LANDER HUB';
+                popoverStatus = 'LOCKED — SAFE MODE · RETURNING TO SHELTER';
                 elSurveyPillGroup.classList.add('is-fault');
                 dispatchBtnLabel = 'LOCKED — SAFE MODE';
                 dispatchDisabled = true;
@@ -1582,7 +1584,7 @@ export const UIController = (function createUIController() {
                 elColonySurveyStatus.textContent = 'HAULING · SAFE MODE';
                 elColonySurveyStatus.style.color = 'var(--accent-amber)';
                 pillText = 'SRV-02 • RETURNING';
-                popoverStatus = 'LOCKED — SAFE MODE · DELIVERING POD TO HUB';
+                popoverStatus = 'LOCKED — SAFE MODE · DELIVERING POD TO SHELTER';
                 elSurveyPillGroup.classList.add('is-busy');
                 dispatchBtnLabel = 'LOCKED — SAFE MODE';
                 dispatchDisabled = true;
@@ -1609,6 +1611,14 @@ export const UIController = (function createUIController() {
                 dispatchBtnLabel = 'LOCKED — SAFE MODE';
                 dispatchDisabled = true;
             }
+        } else if (bot.state === 'STRANDED') {
+            elColonySurveyStatus.textContent = 'STRANDED · TOW REQUIRED';
+            elColonySurveyStatus.style.color = 'var(--accent-amber)';
+            pillText = `SRV-02 • STRANDED ${Math.round(bot.batteryPct ?? 0)}%`;
+            popoverStatus = 'STRANDED · USE EMERGENCY TOW IN ROVER CONTROLS';
+            elSurveyPillGroup.classList.add('is-fault');
+            dispatchBtnLabel = 'STRANDED · TOW REQUIRED';
+            dispatchDisabled = true;
         } else if (bot.state === 'MOVING') {
             const destCode = BaseBuilderEngine.coordCode(bot.targetCol, bot.targetRow);
             elColonySurveyStatus.textContent = `EN ROUTE → ${destCode}`;
@@ -1634,10 +1644,10 @@ export const UIController = (function createUIController() {
             dispatchDisabled = true;
             showRecall = true;
         } else if (bot.state === 'RETURNING') {
-            elColonySurveyStatus.textContent = 'RETURNING TO HUB';
+            elColonySurveyStatus.textContent = 'RETURNING TO SHELTER';
             elColonySurveyStatus.style.color = 'var(--accent-cyan)';
             pillText = 'SRV-02 • RETURNING';
-            popoverStatus = 'RETURNING TO LANDER HUB';
+            popoverStatus = 'RETURNING TO ASSIGNED SHELTER';
             elSurveyPillGroup.classList.add('is-recharging');
             dispatchBtnLabel = 'RETURNING TO HUB';
             dispatchDisabled = true;
@@ -1647,15 +1657,21 @@ export const UIController = (function createUIController() {
                 (1 - (bot.rechargeRemaining || 0) / Math.max(1, bot.rechargeDuration || 25)) * 100
             );
             const clk = `00:${String(remSec).padStart(2, '0')}`;
-            elColonySurveyStatus.textContent = `RECHARGING ${clk}`;
+            const chargeInfo = BaseBuilderEngine.getRoverControlState().find(
+                (rover) => rover.id === 'srv-02'
+            );
+            const paused = chargeInfo && chargeInfo.chargePausedReason;
+            elColonySurveyStatus.textContent = paused ? `CHARGE HOLD · ${paused}` : `RECHARGING ${clk}`;
             elColonySurveyStatus.style.color = 'var(--accent-cyan)';
             pillText = `SRV-02 • CHG ${remSec}s`;
-            popoverStatus = `HUB RECHARGING · ${clk} REMAINING`;
+            popoverStatus = paused
+                ? `SHELTER CHARGE PAUSED · ${paused}`
+                : `SHELTER RECHARGING · ${clk} REMAINING`;
             elSurveyPillGroup.classList.add('is-recharging');
             elSurveyBtnBarTrack.classList.remove('is-hidden');
             elSurveyBtnBar.style.width = `${Math.max(2, pct)}%`;
-            dispatchBtnLabel = `RECHARGING ${remSec}s`;
-            dispatchDisabled = true;
+            dispatchBtnLabel = `DISPATCH SCAN · ${Math.round(bot.batteryPct ?? 100)}%`;
+            dispatchDisabled = false;
         } else if (
             bot.state === 'HAULING_OUT' ||
             bot.state === 'LOADING_POD' ||
@@ -1676,12 +1692,12 @@ export const UIController = (function createUIController() {
             showRecall = bot.state === 'HAULING_OUT';
         } else {
             const atCode = BaseBuilderEngine.coordCode(Math.round(bot.col), Math.round(bot.row));
-            elColonySurveyStatus.textContent = `READY @ ${atCode}`;
+            elColonySurveyStatus.textContent = `READY @ ${atCode} · ${Math.round(bot.batteryPct ?? 100)}%`;
             elColonySurveyStatus.style.color = 'var(--accent-emerald)';
             pillText = surveyArmed ? 'SRV-02 • TAP TILE' : 'SRV-02 • READY';
             popoverStatus = surveyArmed
                 ? 'DISPATCH ARMED — TAP ANY GRID TILE TO SCOUT'
-                : `STANDBY READY @ SECTOR ${atCode}`;
+                : `STANDBY READY @ SECTOR ${atCode} · BATTERY ${Math.round(bot.batteryPct ?? 100)}%`;
             if (surveyArmed) {
                 elSurveyPillGroup.classList.add('is-survey-active');
             }
@@ -1699,6 +1715,7 @@ export const UIController = (function createUIController() {
         if (elBtnSurveyPopoverRecall) {
             elBtnSurveyPopoverRecall.classList.toggle('is-hidden', !showRecall);
         }
+        renderRoverFleetControls();
 
         // Dedicated Cargo Rover (CRG-01) status row in Colony Recon Box
         const cr = b.cargoRover;
@@ -1710,7 +1727,7 @@ export const UIController = (function createUIController() {
                     : 'RAD FAULT';
                 elColonyCargoStatus.style.color = 'var(--accent-amber)';
             } else if (cr.state === 'RETURNING') {
-                elColonyCargoStatus.textContent = safeModeOn ? 'RECALLING · SAFE MODE' : 'RETURNING TO HUB';
+                elColonyCargoStatus.textContent = safeModeOn ? 'RECALLING · SAFE MODE' : 'RETURNING TO SHELTER';
                 elColonyCargoStatus.style.color = 'var(--accent-amber)';
             } else if (safeModeOn && cr.state === 'IDLE') {
                 elColonyCargoStatus.textContent = 'LOCKED — SAFE MODE';
@@ -1721,10 +1738,17 @@ export const UIController = (function createUIController() {
             } else if (cr.state === 'HAULING_BACK') {
                 elColonyCargoStatus.textContent = 'DELIVERING CARGO';
                 elColonyCargoStatus.style.color = 'var(--accent-cyan)';
+            } else if (cr.state === 'RECHARGING') {
+                elColonyCargoStatus.textContent = 'CHARGING';
+                elColonyCargoStatus.style.color = 'var(--accent-cyan)';
+            } else if (cr.state === 'STRANDED') {
+                elColonyCargoStatus.textContent = 'STRANDED · TOW REQUIRED';
+                elColonyCargoStatus.style.color = 'var(--accent-amber)';
             } else {
                 elColonyCargoStatus.textContent = 'STANDBY';
                 elColonyCargoStatus.style.color = 'var(--accent-emerald)';
             }
+            elColonyCargoStatus.textContent += ` · ${Math.round(cr.batteryPct ?? 100)}%`;
         } else {
             elColonyCargoRow.classList.add('is-hidden');
         }
@@ -1733,8 +1757,20 @@ export const UIController = (function createUIController() {
         const awaitingPods = (b.supplyPods || []).filter((p) => p.status === 'AWAITING_RETRIEVAL');
         if (awaitingPods.length > 0 && !b.lifeSupport.colonyLost) {
             const nextPod = awaitingPods[0];
-            const cargoReady = !safeModeOn && cr && cr.unlocked && !cr.radiationFault && cr.state === 'IDLE';
-            const surveyReady = !safeModeOn && !bot.radiationFault && bot.state === 'IDLE';
+            const cargoReady =
+                !safeModeOn &&
+                cr &&
+                cr.unlocked &&
+                !cr.radiationFault &&
+                (cr.state === 'IDLE' || cr.state === 'RECHARGING') &&
+                cr.dockedBuildingId &&
+                Number(cr.batteryPct ?? 100) >= 20;
+            const surveyReady =
+                !safeModeOn &&
+                !bot.radiationFault &&
+                (bot.state === 'IDLE' || bot.state === 'RECHARGING') &&
+                bot.dockedBuildingId &&
+                Number(bot.batteryPct ?? 100) >= 20;
             const anyBotReady = cargoReady || surveyReady;
             const botTag = cargoReady ? 'CRG-01' : 'SRV-02';
             elBtnRetrievePod.classList.remove('is-hidden');
@@ -1754,10 +1790,10 @@ export const UIController = (function createUIController() {
         const rcSec = BaseBuilderEngine.getSurveyRechargeDuration();
         if (elSurveyBtnSub) {
             elSurveyBtnSub.textContent = safeModeOn
-                ? 'Safe Mode active · Rovers locked & recharge paused'
+                ? `Safe Mode active · Rovers locked & recharge paused · ${Math.round(bot.batteryPct ?? 100)}%`
                 : fastChargeOn
-                    ? `5×5 Sweep (${scanSec}s) · 3×3 Trail · ${rcSec}s Fast-Charge`
-                    : `5×5 Sweep (${scanSec}s) · 3×3 Trail · ${rcSec}s Hub Recharge`;
+                    ? `5×5 Sweep (${scanSec}s) · 3×3 Trail · shelter fast-charge · ${Math.round(bot.batteryPct ?? 100)}%`
+                    : `5×5 Sweep (${scanSec}s) · 3×3 Trail · shelter recharge · ${Math.round(bot.batteryPct ?? 100)}%`;
         }
 
         // Placement / Survey / Demolish helper banner above Build Bar
@@ -1800,8 +1836,72 @@ export const UIController = (function createUIController() {
         }
     }
 
+    function renderRoverControlMarkup() {
+        const rovers = BaseBuilderEngine.getRoverControlState();
+        const shelters = BaseBuilderEngine.getShelterOptions();
+        if (rovers.length === 0) return '';
+        return rovers
+            .map((rover) => {
+                const batteryClass =
+                    rover.batteryPct <= 20
+                        ? 'is-critical'
+                        : rover.batteryPct <= 45
+                            ? 'is-low'
+                            : '';
+                const status = rover.isStranded
+                    ? 'STRANDED'
+                    : rover.isCharging
+                        ? 'CHARGING'
+                        : rover.chargePausedReason
+                            ? `CHARGE HOLD · ${rover.chargePausedReason}`
+                            : rover.isDocked
+                                ? 'DOCKED'
+                                : rover.state.replaceAll('_', ' ');
+                const options = shelters
+                    .map(
+                        (shelter) =>
+                            `<option value="${shelter.id}" ${
+                                rover.homeBuildingId === shelter.id ? 'selected' : ''
+                            }>${shelter.label} · ${shelter.reserved}/${shelter.capacity}${
+                                shelter.online ? '' : ' · OFFLINE'
+                            }</option>`
+                    )
+                    .join('');
+                return `<div class="rover-control-card">
+                  <div class="rover-control-head"><span>${rover.label}</span><span>${status}</span></div>
+                  <div class="rover-battery-track"><div class="rover-battery-fill ${batteryClass}" style="width:${rover.batteryPct}%"></div></div>
+                  <div class="rover-control-meta"><span>BATTERY ${rover.batteryPct}% · HOME ${rover.homeBuildingId}</span><span>${rover.dockedBuildingId ? `DOCKED ${rover.dockedBuildingId}` : 'TRANSIT'}</span></div>
+                  <div class="rover-control-actions">
+                    <select class="rover-home-select" data-rover-home="${rover.id}" aria-label="Assign ${rover.label} home shelter">${options}</select>
+                    ${
+                        rover.isStranded
+                            ? `<button class="rover-tow-btn" type="button" data-rover-tow="${rover.id}">EMERGENCY TOW</button>`
+                            : ''
+                    }
+                  </div>
+                </div>`;
+            })
+            .join('');
+    }
+
+    function updateRoverControlContainer(container, prefixMarkup = '') {
+        if (!container) return;
+        const markup = `${prefixMarkup}${renderRoverControlMarkup()}`;
+        if (container.dataset.renderedMarkup === markup) return;
+        if (container.contains(document.activeElement)) return;
+        container.innerHTML = markup;
+        container.dataset.renderedMarkup = markup;
+    }
+
+    function renderRoverFleetControls() {
+        updateRoverControlContainer(elRoverFleetControls);
+    }
+
     function renderStructureInspector() {
         const b = GameState.builder;
+        if (elRoverShelterInspector) {
+            elRoverShelterInspector.classList.add('is-hidden');
+        }
         if (
             GameState.phase !== 'BASE_BUILDER' ||
             (!b.selectedStructureId && !b.selectedTile) ||
@@ -1976,6 +2076,20 @@ export const UIController = (function createUIController() {
         const baseDesc =
             (spec && typeof spec.desc === 'string' && spec.desc.trim()) ||
             (spec ? `${spec.name} colony structure.` : 'Core expedition landmark integrated into the colony power and logistics bus.');
+
+        if (
+            elRoverShelterInspector &&
+            (struct.id === 'lm-lander' || struct.type === 'rover_garage')
+        ) {
+            const shelter = BaseBuilderEngine.getShelterControlState(struct.id);
+            if (shelter) {
+                const summary = `<div class="rover-shelter-summary">${shelter.label} · ${shelter.occupants.length}/${shelter.capacity} OCCUPIED · ${
+                    shelter.online ? 'ONLINE' : 'OFFLINE'
+                }</div>`;
+                elRoverShelterInspector.classList.remove('is-hidden');
+                updateRoverControlContainer(elRoverShelterInspector, summary);
+            }
+        }
 
         let descText = '';
         if (struct.type === 'comms_relay') {
@@ -4330,6 +4444,23 @@ export const UIController = (function createUIController() {
             setSurveyPopoverOpen(false);
         });
     }
+
+    function bindRoverControlActions(container) {
+        if (!container) return;
+        container.addEventListener('change', (event) => {
+            const select = event.target.closest('select[data-rover-home]');
+            if (!select) return;
+            BaseBuilderEngine.assignRoverHome(select.dataset.roverHome, select.value);
+        });
+        container.addEventListener('click', (event) => {
+            const towButton = event.target.closest('button[data-rover-tow]');
+            if (!towButton) return;
+            BaseBuilderEngine.towStrandedRover(towButton.dataset.roverTow);
+        });
+    }
+
+    bindRoverControlActions(elRoverFleetControls);
+    bindRoverControlActions(elRoverShelterInspector);
 
     elBtnBuildDemolish.addEventListener('click', () => {
         BaseBuilderEngine.selectTool('demolish');

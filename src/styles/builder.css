@@ -1200,6 +1200,104 @@
     line-height: 1.4;
 }
 
+.rover-fleet-controls,
+.rover-shelter-inspector {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.rover-control-card {
+    padding: 6px 7px;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    background: rgba(15, 23, 42, 0.58);
+}
+
+.rover-control-head,
+.rover-control-meta,
+.rover-control-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.rover-control-head {
+    color: var(--text-primary);
+    font: 700 9px var(--font-mono);
+    letter-spacing: 0.04em;
+}
+
+.rover-control-meta {
+    margin-top: 3px;
+    color: var(--text-secondary);
+    font: 8px var(--font-mono);
+}
+
+.rover-control-meta .is-charging {
+    color: var(--accent-cyan);
+}
+
+.rover-control-meta .is-warning {
+    color: var(--accent-amber);
+}
+
+.rover-battery-track {
+    height: 3px;
+    margin: 4px 0;
+    overflow: hidden;
+    background: rgba(148, 163, 184, 0.2);
+}
+
+.rover-battery-fill {
+    height: 100%;
+    background: var(--accent-emerald);
+}
+
+.rover-battery-fill.is-low {
+    background: var(--accent-amber);
+}
+
+.rover-battery-fill.is-critical {
+    background: var(--accent-crimson);
+}
+
+.rover-home-select {
+    min-width: 0;
+    max-width: 135px;
+    padding: 3px 4px;
+    color: var(--text-primary);
+    background: rgba(5, 10, 18, 0.92);
+    border: 1px solid rgba(148, 163, 184, 0.32);
+    border-radius: 2px;
+    font: 8px var(--font-mono);
+}
+
+.rover-tow-btn {
+    padding: 3px 6px;
+    color: var(--accent-amber);
+    background: rgba(69, 26, 3, 0.52);
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    font: 700 8px var(--font-mono);
+    cursor: pointer;
+}
+
+.rover-tow-btn:hover {
+    background: rgba(245, 158, 11, 0.2);
+}
+
+.rover-shelter-inspector {
+    margin-top: 7px;
+    padding-top: 7px;
+    border-top: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.rover-shelter-summary {
+    color: var(--accent-cyan);
+    font: 700 8px var(--font-mono);
+    letter-spacing: 0.04em;
+}
+
 .survey-popover-status {
     font-family: var(--font-mono);
     font-size: 10px;

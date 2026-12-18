@@ -8,6 +8,7 @@ import {
     MILESTONE_DEFS,
     MTV_CONFIG,
 } from '../data/config.js';
+import { ROVER_TUNING } from '../data/roverTuning.js';
 
 import {
     getMemoByMilestone,
@@ -1707,13 +1708,13 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         }
         const extraNote = extraNotes.length > 0 ? ' ' + extraNotes.join(' ') : '';
         GameState.showToast(
-            `POD #${String(pod.deliveryNum).padStart(2, '0')} UNPACKED AT LANDER`,
+            `POD #${String(pod.deliveryNum).padStart(2, '0')} UNPACKED AT COLONY`,
             `${viaBotLabel ? `${viaBotLabel} delivered` : 'Auto-unloaded'} cargo: ${pod.summary}.${extraNote}`,
             'emerald',
             6.5
         );
         GameState.emit('BUILDER_UPDATED');
-        ActiveSave.save('pod-unpacked');
+        ActiveSave.save('autosave');
     }
 
     function isWearableStruct(struct) {
@@ -2805,9 +2806,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             label: 'SUPPLY POD DROP ZONE',
         });
 
-        // Initialize mobile Survey Bot (SRV-02) parked near the Lander
-        const botParkCol = b.landerCol + 1;
-        const botParkRow = b.landerRow + 1;
+        // Initialize SRV-02 stowed inside the Lander's integrated shelter.
+        const botParkCol = b.landerCol;
+        const botParkRow = b.landerRow;
         const botStart = tileCenter(botParkCol, botParkRow);
         b.surveyBot = {
             x: botStart.x,
@@ -2818,6 +2819,12 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             targetCol: null,
             targetRow: null,
             state: 'IDLE',
+            homeBuildingId: LANDER_SHELTER_ID,
+            dockedBuildingId: LANDER_SHELTER_ID,
+            dockTargetBuildingId: null,
+            batteryPct: ROVER_TUNING.batteryCapacityPct,
+            emergencyDocked: false,
+            dockElapsedSec: 0,
             scanProgress: 0,
             scanDuration: 4.0,
             rechargeDuration: 25.0,
@@ -2836,8 +2843,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             pulseY: botStart.y,
         };
 
-        const cargoParkCol = b.landerCol - 1;
-        const cargoParkRow = b.landerRow + 1;
+        const cargoParkCol = b.landerCol;
+        const cargoParkRow = b.landerRow;
         const cargoStart = tileCenter(cargoParkCol, cargoParkRow);
         b.cargoFleetOwned = 0;
         b.cargoRovers = [];
@@ -2852,6 +2859,12 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             targetCol: null,
             targetRow: null,
             state: 'IDLE',
+            homeBuildingId: LANDER_SHELTER_ID,
+            dockedBuildingId: LANDER_SHELTER_ID,
+            dockTargetBuildingId: null,
+            batteryPct: ROVER_TUNING.batteryCapacityPct,
+            emergencyDocked: false,
+            dockElapsedSec: 0,
             haulPodId: null,
             carryingPod: null,
             loadProgress: 0,
@@ -2934,6 +2947,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         lastLogisticsSig = '';
         ensureV2Resources(b.resources, b);
         ensureCargoFleet();
+        autoMigrateDockedRoversToGarages();
         recalcColonyBudgets();
         terrainKey = '';
         computeView(viewW, viewH, viewDpr);
@@ -2994,11 +3008,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
     }
 
     function isBotInSafeZone() {
-        const b = GameState.builder;
-        const bot = b.surveyBot;
-        return (
-            Math.max(Math.abs(bot.col - b.landerCol), Math.abs(bot.row - b.landerRow)) <= 2
-        );
+        return Boolean(GameState.builder.surveyBot.dockedBuildingId);
     }
 
     function triggerElectronicsSurge() {
@@ -3061,14 +3071,13 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
     function recallBotsForSafeMode() {
         const b = GameState.builder;
         const bot = b.surveyBot;
-        const cr = b.cargoRover;
         let recalledAny = false;
 
         if (b.selectedTool === 'survey') {
             b.selectedTool = null;
         }
 
-        if (bot && !bot.radiationFault && bot.state !== 'RECHARGING') {
+        if (bot && !bot.radiationFault && !bot.dockedBuildingId) {
             if ((bot.state === 'HAULING_OUT' || bot.state === 'LOADING_POD') && bot.haulPodId) {
                 const pod = b.supplyPods.find((p) => p.id === bot.haulPodId);
                 if (pod && pod.status === 'ASSIGNED') {
@@ -3085,16 +3094,14 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 bot.state === 'LOADING_POD' ||
                 (bot.state === 'IDLE' && !isBotInSafeZone())
             ) {
-                bot.state = 'RETURNING';
-                bot.targetCol = Math.min(b.cols - 1, b.landerCol + 1);
-                bot.targetRow = Math.min(b.rows - 1, b.landerRow + 1);
+                setRoverReturnTarget(createRoverAdapter('survey', bot));
                 bot.scanProgress = 0;
                 bot.needsRechargeAfterReturn = false;
                 recalledAny = true;
             }
         }
 
-        ensureCargoFleet().forEach((cr, idx) => {
+        ensureCargoFleet().forEach((cr) => {
             if (cr.radiationFault) return;
             if ((cr.state === 'HAULING_OUT' || cr.state === 'LOADING_POD') && cr.haulPodId) {
                 const pod = b.supplyPods.find((p) => p.id === cr.haulPodId);
@@ -3114,12 +3121,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 cr.state === 'RES_UNLOADING' ||
                 (cr.state === 'IDLE' && !isCargoRoverInSafeZone(cr))
             ) {
-                const slot = getCargoParkSlot(idx);
                 cr.haulJob = null;
-                cr.state = 'RETURNING';
-                cr.targetCol = slot.col;
-                cr.targetRow = slot.row;
                 cr.loadProgress = 0;
+                setRoverReturnTarget(createRoverAdapter('cargo', cr));
                 recalledAny = true;
             }
         });
@@ -3260,41 +3264,523 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         GameState.emit('BUILDER_UPDATED');
     }
 
-    function getCargoBayCap() {
+    const LANDER_SHELTER_ID = 'lm-lander';
+
+    function createRoverAdapter(kind, rover) {
+        return {
+            id: kind === 'survey' ? 'srv-02' : rover.id,
+            kind,
+            rover,
+            get homeBuildingId() {
+                return rover.homeBuildingId || LANDER_SHELTER_ID;
+            },
+            set homeBuildingId(value) {
+                rover.homeBuildingId = value || LANDER_SHELTER_ID;
+            },
+            get dockedBuildingId() {
+                return rover.dockedBuildingId || null;
+            },
+            set dockedBuildingId(value) {
+                rover.dockedBuildingId = value || null;
+            },
+            get batteryPct() {
+                return Number.isFinite(Number(rover.batteryPct))
+                    ? Math.max(0, Math.min(ROVER_TUNING.batteryCapacityPct, Number(rover.batteryPct)))
+                    : ROVER_TUNING.batteryCapacityPct;
+            },
+            set batteryPct(value) {
+                rover.batteryPct = Math.max(
+                    0,
+                    Math.min(ROVER_TUNING.batteryCapacityPct, Number(value) || 0)
+                );
+            },
+            get state() {
+                return rover.state;
+            },
+            set state(value) {
+                rover.state = value;
+            },
+            get isDocked() {
+                return Boolean(rover.dockedBuildingId);
+            },
+            get chargeRatePctPerSimSecond() {
+                return hasFastChargeUnlocked()
+                    ? ROVER_TUNING.fastChargeRatePctPerSimSecond
+                    : ROVER_TUNING.dockChargeRatePctPerSimSecond;
+            },
+        };
+    }
+
+    function getRoverAdapters() {
         const b = GameState.builder;
-        const garages = Array.isArray(b.structures)
-            ? b.structures.filter((s) => s.type === 'rover_garage').length
-            : 0;
-        return 1 + garages * 3;
+        const adapters = [];
+        if (b.surveyBot) adapters.push(createRoverAdapter('survey', b.surveyBot));
+        if (Array.isArray(b.cargoRovers)) {
+            b.cargoRovers.forEach((rover) => {
+                if (rover) adapters.push(createRoverAdapter('cargo', rover));
+            });
+        }
+        return adapters;
+    }
+
+    function getShelters() {
+        const b = GameState.builder;
+        const lander = (b.structures || []).find((s) => s.id === LANDER_SHELTER_ID);
+        const garages = (b.structures || [])
+            .filter((s) => s.type === 'rover_garage')
+            .sort((a, c) => String(a.id).localeCompare(String(c.id)));
+        return [
+            ...(lander
+                ? [{
+                      id: LANDER_SHELTER_ID,
+                      structure: lander,
+                      capacity: 2,
+                      col: lander.col,
+                      row: lander.row,
+                      isLander: true,
+                  }]
+                : [{
+                      id: LANDER_SHELTER_ID,
+                      structure: null,
+                      capacity: 2,
+                      col: b.landerCol,
+                      row: b.landerRow,
+                      isLander: true,
+                  }]),
+            ...garages.map((structure) => ({
+                id: structure.id,
+                structure,
+                capacity: 3,
+                col: structure.col,
+                row: structure.row,
+                isLander: false,
+            })),
+        ];
+    }
+
+    function getShelter(shelterId) {
+        return getShelters().find((shelter) => shelter.id === shelterId) || null;
+    }
+
+    function isShelterOnline(shelterId) {
+        const b = GameState.builder;
+        if (b.resources.brownout) return false;
+        const shelter = getShelter(shelterId);
+        if (!shelter) return false;
+        if (shelter.isLander) return true;
+        return !shelter.structure.surgeDamaged && !shelter.structure.lowVoltage;
+    }
+
+    function getShelterUse(shelterId, exceptRover) {
+        const usedBy = new Set();
+        getRoverAdapters().forEach((adapter) => {
+            if (adapter.rover === exceptRover) return;
+            const rover = adapter.rover;
+            if (
+                adapter.homeBuildingId === shelterId ||
+                adapter.dockedBuildingId === shelterId ||
+                rover.dockTargetBuildingId === shelterId
+            ) {
+                usedBy.add(rover);
+            }
+        });
+        return usedBy.size;
+    }
+
+    function hasOpenShelterBay(shelter, exceptRover) {
+        return Boolean(shelter && getShelterUse(shelter.id, exceptRover) < shelter.capacity);
+    }
+
+    function getShelterCandidates() {
+        const shelters = getShelters();
+        return [
+            ...shelters.filter((shelter) => !shelter.isLander),
+            ...shelters.filter((shelter) => shelter.isLander),
+        ];
+    }
+
+    function getFirstShelterWithOpenBay(exceptRover, requireOnline = true) {
+        return (
+            getShelterCandidates().find(
+                (shelter) =>
+                    (!requireOnline || isShelterOnline(shelter.id)) &&
+                    hasOpenShelterBay(shelter, exceptRover)
+            ) || getShelter(LANDER_SHELTER_ID)
+        );
+    }
+
+    function getShelterPosition(shelterId) {
+        const shelter = getShelter(shelterId) || getShelter(LANDER_SHELTER_ID);
+        const pos = tileCenter(shelter.col, shelter.row);
+        return { col: shelter.col, row: shelter.row, x: pos.x, y: pos.y };
+    }
+
+    function snapRoverIntoShelter(adapter, shelterId, emergency = false) {
+        const position = getShelterPosition(shelterId);
+        const rover = adapter.rover;
+        adapter.dockedBuildingId = shelterId;
+        rover.dockTargetBuildingId = null;
+        rover.emergencyDocked = Boolean(emergency);
+        rover.x = position.x;
+        rover.y = position.y;
+        rover.col = position.col;
+        rover.row = position.row;
+        rover.targetCol = null;
+        rover.targetRow = null;
+        rover.path = [];
+        rover.pathTargetKey = '';
+        rover.onRoad = false;
+        rover.dockElapsedSec = 0;
+        adapter.state = adapter.batteryPct < ROVER_TUNING.batteryCapacityPct ? 'RECHARGING' : 'IDLE';
+    }
+
+    function chooseShelterForReturn(adapter) {
+        const home = getShelter(adapter.homeBuildingId);
+        if (
+            home &&
+            isShelterOnline(home.id) &&
+            hasOpenShelterBay(home, adapter.rover)
+        ) {
+            return home;
+        }
+        const alternate = getShelterCandidates().find(
+            (shelter) =>
+                !shelter.isLander &&
+                isShelterOnline(shelter.id) &&
+                hasOpenShelterBay(shelter, adapter.rover)
+        );
+        if (alternate) return alternate;
+        return getShelter(LANDER_SHELTER_ID);
+    }
+
+    function setRoverReturnTarget(adapter, returnState = 'RETURNING') {
+        const shelter = chooseShelterForReturn(adapter);
+        const position = getShelterPosition(shelter.id);
+        adapter.dockedBuildingId = null;
+        adapter.rover.dockTargetBuildingId = shelter.id;
+        adapter.rover.targetCol = position.col;
+        adapter.rover.targetRow = position.row;
+        adapter.rover.path = [];
+        adapter.rover.pathTargetKey = '';
+        adapter.state = returnState;
+        return shelter;
+    }
+
+    function ensureRoverDockTarget(adapter) {
+        const target = getShelter(adapter.rover.dockTargetBuildingId);
+        if (
+            target &&
+            isShelterOnline(target.id) &&
+            hasOpenShelterBay(target, adapter.rover)
+        ) {
+            return target;
+        }
+        return setRoverReturnTarget(adapter);
+    }
+
+    function estimateRoverTravelDrain(
+        adapter,
+        targetCol,
+        targetRow,
+        baseSpeedPx,
+        loadFraction,
+        startCol = adapter.rover.col,
+        startRow = adapter.rover.row
+    ) {
+        const b = GameState.builder;
+        const path = findRoverPath(startCol, startRow, targetCol, targetRow, b);
+        const fleetMult = 1 + (b.roverUpgradeTier || 0) * 0.2;
+        let fromCol = startCol;
+        let fromRow = startRow;
+        let elapsedSeconds = 0;
+        path.forEach((waypoint) => {
+            const diagonal = waypoint.col !== fromCol && waypoint.row !== fromRow;
+            const tileDistance = diagonal ? Math.SQRT2 : 1;
+            const onRoad =
+                hasRoadAt(fromCol, fromRow) ||
+                (fromCol === b.landerCol && fromRow === b.landerRow);
+            const speedMult = (onRoad ? 2.5 : 1) * fleetMult;
+            elapsedSeconds += (tileDistance * TILE_SIZE) / (baseSpeedPx * speedMult);
+            fromCol = waypoint.col;
+            fromRow = waypoint.row;
+        });
+        return (
+            elapsedSeconds *
+            ROVER_TUNING.travelDrainPctPerSimSecond *
+            (1 + ROVER_TUNING.loadDrainMultiplier * Math.max(0, Math.min(1, loadFraction)))
+        );
+    }
+
+    function getRoverLoadFraction(adapter, forceFullLoad = false) {
+        if (forceFullLoad) return 1;
+        const rover = adapter.rover;
+        if (rover.carryingPod) return 1;
+        if (rover.resourceCargo) {
+            const capacity =
+                adapter.kind === 'cargo' ? Math.max(1, getCargoRoverCapacity(rover)) : 1;
+            return Math.max(0, Math.min(1, getCargoTotal(rover.resourceCargo) / capacity));
+        }
+        return 0;
+    }
+
+    function getReturnDrainEstimate(adapter, baseSpeedPx, loadFraction) {
+        const shelter = chooseShelterForReturn(adapter);
+        return estimateRoverTravelDrain(
+            adapter,
+            shelter.col,
+            shelter.row,
+            baseSpeedPx,
+            loadFraction
+        );
+    }
+
+    function getDispatchBatteryRequirement(adapter, targetCol, targetRow, outboundSpeed, returnSpeed, returnLoad) {
+        const outbound = estimateRoverTravelDrain(
+            adapter,
+            targetCol,
+            targetRow,
+            outboundSpeed,
+            getRoverLoadFraction(adapter)
+        );
+        const home = chooseShelterForReturn(adapter);
+        const returnDrain = estimateRoverTravelDrain(
+            adapter,
+            home.col,
+            home.row,
+            returnSpeed,
+            returnLoad,
+            targetCol,
+            targetRow
+        );
+        return Math.max(
+            outbound + returnDrain + ROVER_TUNING.dispatchReservePct,
+            outbound + ROVER_TUNING.minimumReturnReservePct
+        );
+    }
+
+    function canDispatchRover(adapter, targetCol, targetRow, outboundSpeed, returnSpeed, returnLoad) {
+        return (
+            adapter.batteryPct >=
+            getDispatchBatteryRequirement(
+                adapter,
+                targetCol,
+                targetRow,
+                outboundSpeed,
+                returnSpeed,
+                returnLoad
+            )
+        );
+    }
+
+    function startRoverReturn(adapter, message) {
+        const target = setRoverReturnTarget(adapter);
+        adapter.rover.scanProgress = 0;
+        adapter.rover.needsRechargeAfterReturn = false;
+        if (adapter.rover.haulPodId && !adapter.rover.carryingPod) {
+            const pod = GameState.builder.supplyPods.find((item) => item.id === adapter.rover.haulPodId);
+            if (pod && pod.status === 'ASSIGNED') {
+                pod.status = 'AWAITING_RETRIEVAL';
+                pod.assignedBot = null;
+            }
+            adapter.rover.haulPodId = null;
+            adapter.rover.loadProgress = 0;
+        }
+        if (adapter.kind === 'cargo' && !adapter.rover.carryingPod) {
+            adapter.rover.haulJob = null;
+            adapter.rover.resourceCargo = null;
+        }
+        if (message) {
+            GameState.showToast(
+                `${adapter.id.toUpperCase()} LOW BATTERY · RETURNING`,
+                `${message} Routing to ${target.isLander ? 'Lander shelter' : 'assigned shelter'} for charging.`,
+                'amber',
+                4.5
+            );
+        }
+    }
+
+    function autoMigrateDockedRoversToGarages() {
+        const b = GameState.builder;
+        if (isSafeModeOn() || b.resources.brownout) return;
+        const garages = getShelterCandidates().filter(
+            (shelter) => !shelter.isLander && isShelterOnline(shelter.id)
+        );
+        if (!garages.length) return;
+        getRoverAdapters().forEach((adapter) => {
+            if (
+                adapter.dockedBuildingId !== LANDER_SHELTER_ID ||
+                adapter.homeBuildingId !== LANDER_SHELTER_ID
+            ) {
+                return;
+            }
+            const garage = garages.find((shelter) => hasOpenShelterBay(shelter, adapter.rover));
+            if (garage) {
+                adapter.homeBuildingId = garage.id;
+                snapRoverIntoShelter(adapter, garage.id);
+            }
+        });
+    }
+
+    function normalizeRoverShelters() {
+        getRoverAdapters().forEach((adapter) => {
+            if (!getShelter(adapter.homeBuildingId)) adapter.homeBuildingId = LANDER_SHELTER_ID;
+            if (
+                adapter.dockedBuildingId &&
+                !getShelter(adapter.dockedBuildingId)
+            ) {
+                adapter.dockedBuildingId = null;
+                adapter.rover.emergencyDocked = false;
+                if (['IDLE', 'RECHARGING'].includes(adapter.state)) {
+                    snapRoverIntoShelter(adapter, LANDER_SHELTER_ID);
+                }
+            }
+            if (
+                adapter.rover.dockTargetBuildingId &&
+                !getShelter(adapter.rover.dockTargetBuildingId)
+            ) {
+                adapter.rover.dockTargetBuildingId = null;
+            }
+            if (
+                !adapter.dockedBuildingId &&
+                ['IDLE', 'RECHARGING'].includes(adapter.state)
+            ) {
+                snapRoverIntoShelter(adapter, adapter.homeBuildingId);
+            }
+        });
+    }
+
+    function updateRoverBatteryPolicies() {
+        getRoverAdapters().forEach((adapter) => {
+            const rover = adapter.rover;
+            if (adapter.dockedBuildingId) {
+                if (adapter.batteryPct <= 0) {
+                    adapter.batteryPct = 0;
+                    if (adapter.state === 'STRANDED') snapRoverIntoShelter(adapter, adapter.dockedBuildingId);
+                }
+                return;
+            }
+
+            if (adapter.batteryPct <= 0) {
+                adapter.batteryPct = 0;
+                adapter.state = 'STRANDED';
+                rover.targetCol = null;
+                rover.targetRow = null;
+                rover.dockTargetBuildingId = null;
+                rover.path = [];
+                rover.pathTargetKey = '';
+                rover.onRoad = false;
+                return;
+            }
+
+            if (
+                adapter.state === 'RETURNING' ||
+                adapter.state === 'HAULING_BACK' ||
+                adapter.state === 'RES_TO_DROPOFF'
+            ) {
+                return;
+            }
+
+            const baseSpeed =
+                adapter.kind === 'survey'
+                    ? adapter.state === 'MOVING' || adapter.state === 'HAULING_OUT'
+                        ? 92
+                        : 96
+                    : adapter.state === 'RES_TO_PICKUP'
+                        ? 108
+                        : 108;
+            const returnLoad =
+                adapter.kind === 'cargo' &&
+                ['HAULING_OUT', 'LOADING_POD', 'RES_TO_PICKUP', 'RES_LOADING'].includes(
+                    adapter.state
+                )
+                    ? 1
+                    : getRoverLoadFraction(adapter);
+            const returnDrain = getReturnDrainEstimate(adapter, baseSpeed, returnLoad);
+            const returnThreshold = Math.max(
+                ROVER_TUNING.minimumReturnReservePct,
+                returnDrain + ROVER_TUNING.returnSafetyBufferPct
+            );
+            if (adapter.batteryPct <= returnThreshold) {
+                startRoverReturn(
+                    adapter,
+                    `Charge reached ${Math.floor(adapter.batteryPct)}%; estimated return reserve is ${Math.ceil(returnDrain + ROVER_TUNING.returnSafetyBufferPct)}%.`
+                );
+            }
+        });
+    }
+
+    function advanceRoverCharging(elapsedSimSeconds) {
+        const b = GameState.builder;
+        const reserveKwh = Math.max(
+            b.resources.powerCapacityKwh * (ROVER_TUNING.colonyPowerReservePct / 100),
+            ROVER_TUNING.minimumColonyPowerReserveKwh
+        );
+        getRoverAdapters().forEach((adapter) => {
+            const rover = adapter.rover;
+            if (!adapter.dockedBuildingId) return;
+            if (adapter.batteryPct >= ROVER_TUNING.batteryCapacityPct) {
+                adapter.batteryPct = ROVER_TUNING.batteryCapacityPct;
+                rover.dockElapsedSec = 0;
+                rover.rechargeRemaining = 0;
+                adapter.state = 'IDLE';
+                return;
+            }
+
+            rover.dockElapsedSec = (rover.dockElapsedSec || 0) + elapsedSimSeconds;
+            const rate = adapter.chargeRatePctPerSimSecond;
+            const requestedGainPct = Math.min(
+                ROVER_TUNING.batteryCapacityPct - adapter.batteryPct,
+                rate * elapsedSimSeconds
+            );
+            const mayCharge =
+                !isSafeModeOn() &&
+                !b.resources.brownout &&
+                isShelterOnline(adapter.dockedBuildingId);
+            let actualGainPct = 0;
+            if (mayCharge) {
+                const requestedKwh =
+                    (requestedGainPct / 100) * ROVER_TUNING.nominalBatteryKwh;
+                const availableKwh = Math.max(0, b.resources.powerStoredKwh - reserveKwh);
+                const usedKwh = Math.min(requestedKwh, availableKwh);
+                actualGainPct =
+                    (usedKwh / ROVER_TUNING.nominalBatteryKwh) * 100;
+                b.resources.powerStoredKwh = Math.max(
+                    reserveKwh,
+                    b.resources.powerStoredKwh - usedKwh
+                );
+            }
+
+            adapter.batteryPct = Math.min(
+                ROVER_TUNING.batteryCapacityPct,
+                adapter.batteryPct + actualGainPct
+            );
+            rover.rechargeDuration = 100 / rate;
+            rover.rechargeRemaining =
+                (ROVER_TUNING.batteryCapacityPct - adapter.batteryPct) / rate;
+            adapter.state =
+                adapter.batteryPct >= ROVER_TUNING.batteryCapacityPct ? 'IDLE' : 'RECHARGING';
+            if (adapter.batteryPct >= ROVER_TUNING.batteryCapacityPct) {
+                rover.dockElapsedSec = 0;
+                AudioFX.playRechargeFull();
+                GameState.emit('BUILDER_UPDATED');
+            }
+        });
+    }
+
+    function getCargoBayCap() {
+        return Math.max(1, getShelters().reduce((sum, shelter) => sum + shelter.capacity, 0) - 1);
     }
 
     function getCargoParkSlot(slotIndex) {
-        const b = GameState.builder;
-        const hubFallback = {
-            col: Math.max(0, b.landerCol - 1),
-            row: Math.min(b.rows - 1, b.landerRow + 1),
-        };
-        if (slotIndex <= 0) return hubFallback;
-        const garages = Array.isArray(b.structures)
-            ? b.structures.filter((s) => s.type === 'rover_garage')
-            : [];
-        if (garages.length === 0) return hubFallback;
-        const gIdx = Math.floor((slotIndex - 1) / 3) % garages.length;
-        const bayIdx = (slotIndex - 1) % 3;
-        const offsets = [
-            [0, 0],
-            [1, 0],
-            [0, 1],
-        ];
-        const g = garages[gIdx];
-        return {
-            col: g.col + offsets[bayIdx][0],
-            row: g.row + offsets[bayIdx][1],
-        };
+        const rover = GameState.builder.cargoRovers && GameState.builder.cargoRovers[slotIndex];
+        const adapter = rover ? createRoverAdapter('cargo', rover) : null;
+        const shelter = adapter ? getShelter(adapter.homeBuildingId) : getFirstShelterWithOpenBay();
+        return { col: shelter.col, row: shelter.row };
     }
 
     function createCargoRoverUnit(slotIndex) {
-        const slot = getCargoParkSlot(slotIndex);
+        const shelter = getFirstShelterWithOpenBay();
+        const slot = shelter ? { col: shelter.col, row: shelter.row } : getCargoParkSlot(slotIndex);
         const pos = tileCenter(slot.col, slot.row);
         return {
             id: `crg-${slotIndex + 1}`,
@@ -3306,6 +3792,12 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             y: pos.y,
             col: slot.col,
             row: slot.row,
+            homeBuildingId: shelter ? shelter.id : LANDER_SHELTER_ID,
+            dockedBuildingId: shelter ? shelter.id : LANDER_SHELTER_ID,
+            dockTargetBuildingId: null,
+            batteryPct: ROVER_TUNING.batteryCapacityPct,
+            emergencyDocked: false,
+            dockElapsedSec: 0,
             facing: -Math.PI * 0.25,
             targetCol: null,
             targetRow: null,
@@ -3335,6 +3827,12 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         b.cargoRover.count = owned;
         b.cargoRover.activeCount = fleet.length;
         b.cargoRover.bayCap = bayCap;
+        if (fleet.length > 0) {
+            const first = fleet[0];
+            b.cargoRover.homeBuildingId = first.homeBuildingId || LANDER_SHELTER_ID;
+            b.cargoRover.dockedBuildingId = first.dockedBuildingId || null;
+            b.cargoRover.batteryPct = first.batteryPct ?? ROVER_TUNING.batteryCapacityPct;
+        }
         const anyFault = fleet.some((r) => r.radiationFault);
         const busyCount = fleet.filter((r) => r.state !== 'IDLE').length;
         b.cargoRover.radiationFault = anyFault;
@@ -3359,6 +3857,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 callsign: 'CRG-01',
                 slotIndex: 0,
                 count: 1,
+                homeBuildingId: b.cargoRover.homeBuildingId || LANDER_SHELTER_ID,
+                dockedBuildingId: b.cargoRover.dockedBuildingId || LANDER_SHELTER_ID,
+                batteryPct: Number.isFinite(Number(b.cargoRover.batteryPct))
+                    ? Number(b.cargoRover.batteryPct)
+                    : ROVER_TUNING.batteryCapacityPct,
             };
             b.cargoRovers.push(first);
         }
@@ -3384,28 +3887,25 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             r.callsign = `CRG-${String(idx + 1).padStart(2, '0')}`;
             r.count = 1;
             if (!Array.isArray(r.tracks)) r.tracks = [];
+            if (!r.homeBuildingId) r.homeBuildingId = LANDER_SHELTER_ID;
+            if (typeof r.batteryPct !== 'number' || !Number.isFinite(r.batteryPct)) {
+                r.batteryPct = ROVER_TUNING.batteryCapacityPct;
+            }
+            r.batteryPct = Math.max(0, Math.min(ROVER_TUNING.batteryCapacityPct, r.batteryPct));
+            if (!r.dockedBuildingId && r.state === 'IDLE') {
+                r.dockedBuildingId = r.homeBuildingId;
+            }
         });
 
         syncLegacyCargoSummary();
         b.cargoFleetLastSpawned = spawnedNow;
+        normalizeRoverShelters();
         return b.cargoRovers;
     }
 
     function isCargoRoverInSafeZone(rover) {
-        const b = GameState.builder;
-        const cr = rover || (b.cargoRovers && b.cargoRovers[0]) || b.cargoRover;
-        if (!cr || !cr.unlocked) return true;
-        if (Math.max(Math.abs(cr.col - b.landerCol), Math.abs(cr.row - b.landerRow)) <= 2) {
-            return true;
-        }
-        return b.structures.some(
-            (s) =>
-                s.type === 'rover_garage' &&
-                cr.col >= s.col - 1 &&
-                cr.col <= s.col + 2 &&
-                cr.row >= s.row - 1 &&
-                cr.row <= s.row + 2
-        );
+        const cr = rover || (GameState.builder.cargoRovers && GameState.builder.cargoRovers[0]);
+        return Boolean(cr && cr.dockedBuildingId);
     }
 
     function startCargoRoverRepair(rover) {
@@ -3553,9 +4053,15 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         // 1. Prefer closest idle (or empty-pickup) Cargo Rover from the fleet!
         const cargoFleet = ensureCargoFleet();
-        const availableRovers = cargoFleet.filter(
-            (r) => !r.radiationFault && (r.state === 'IDLE' || r.state === 'RES_TO_PICKUP')
-        );
+        const availableRovers = cargoFleet.filter((rover) => {
+            const adapter = createRoverAdapter('cargo', rover);
+            return (
+                !rover.radiationFault &&
+                (rover.state === 'IDLE' || rover.state === 'RECHARGING') &&
+                Boolean(rover.dockedBuildingId) &&
+                canDispatchRover(adapter, pod.col, pod.row, 108, 102, 1)
+            );
+        });
         availableRovers.sort(
             (a, c) =>
                 (Math.abs(a.col - pod.col) + Math.abs(a.row - pod.row)) -
@@ -3564,6 +4070,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const cr = availableRovers[0];
         if (cr) {
             cr.haulJob = null;
+            cr.dockedBuildingId = null;
+            cr.dockTargetBuildingId = null;
+            cr.emergencyDocked = false;
+            cr.dockElapsedSec = 0;
             cr.state = 'HAULING_OUT';
             cr.haulPodId = pod.id;
             cr.targetCol = pod.col;
@@ -3590,7 +4100,17 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         // 2. Fall back to Survey Bot (SRV-02) ONLY if completely IDLE (one task at a time!)
         const bot = b.surveyBot;
-        if (!bot.radiationFault && bot.state === 'IDLE') {
+        const surveyAdapter = createRoverAdapter('survey', bot);
+        if (
+            !bot.radiationFault &&
+            (bot.state === 'IDLE' || bot.state === 'RECHARGING') &&
+            bot.dockedBuildingId &&
+            canDispatchRover(surveyAdapter, pod.col, pod.row, 92, 86, 1)
+        ) {
+            bot.dockedBuildingId = null;
+            bot.dockTargetBuildingId = null;
+            bot.emergencyDocked = false;
+            bot.dockElapsedSec = 0;
             bot.state = 'HAULING_OUT';
             bot.haulPodId = pod.id;
             bot.targetCol = pod.col;
@@ -3617,6 +4137,39 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             return true;
         }
 
+        const lowBatteryRovers = cargoFleet.filter(
+            (rover) =>
+                !rover.radiationFault &&
+                (rover.state === 'IDLE' || rover.state === 'RECHARGING') &&
+                rover.dockedBuildingId &&
+                !canDispatchRover(
+                    createRoverAdapter('cargo', rover),
+                    pod.col,
+                    pod.row,
+                    108,
+                    102,
+                    1
+                )
+        );
+        if (
+            !bot.radiationFault &&
+            (bot.state === 'IDLE' || bot.state === 'RECHARGING') &&
+            bot.dockedBuildingId &&
+            !canDispatchRover(surveyAdapter, pod.col, pod.row, 92, 86, 1)
+        ) {
+            lowBatteryRovers.push(bot);
+        }
+        if (lowBatteryRovers.length > 0) {
+            AudioFX.playAlert();
+            GameState.showToast(
+                'LOW BATTERY · POD DISPATCH HELD',
+                'No docked rover has enough charge for the estimated loaded return and safety reserve.',
+                'amber',
+                4.5
+            );
+            return false;
+        }
+
         // Both bots unavailable — inform player cleanly without interrupting active task
         AudioFX.playAlert();
         const busyReason =
@@ -3638,7 +4191,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             startSurveyBotRepair();
             return;
         }
-        if (bot.state === 'RECHARGING' || bot.state === 'RETURNING' || bot.state === 'HAULING_BACK') {
+        if (
+            bot.dockedBuildingId ||
+            bot.state === 'RETURNING' ||
+            bot.state === 'HAULING_BACK'
+        ) {
             AudioFX.playStepTap();
             GameState.showToast('SRV-02 ALREADY RETURNING / SHELTERED', 'Survey Bot is heading to or docked at the Lander Hub.', 'cyan', 3.2);
             return;
@@ -3653,9 +4210,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             bot.haulPodId = null;
             bot.loadProgress = 0;
         }
-        bot.state = 'RETURNING';
-        bot.targetCol = Math.min(b.cols - 1, b.landerCol + 1);
-        bot.targetRow = Math.min(b.rows - 1, b.landerRow + 1);
+        setRoverReturnTarget(createRoverAdapter('survey', bot));
         bot.scanProgress = 0;
         bot.needsRechargeAfterReturn = false;
         if (b.selectedTool === 'survey') b.selectedTool = null;
@@ -3664,8 +4219,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         b.ripples.push({ x: dest.x, y: dest.y, age: 0, maxAge: 0.9, color: '#10b981' });
         AudioFX.playSelect();
         GameState.showToast(
-            'SRV-02 EMERGENCY RECALL → LANDER HUB',
-            'Survey Bot returning inside Lander shielded perimeter.',
+            'SRV-02 EMERGENCY RECALL',
+            'Survey Bot returning to its assigned shelter.',
             'emerald',
             4.0
         );
@@ -3697,7 +4252,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         }
 
         // ONE TASK AT A TIME: Lock out new dispatch commands while driving, scanning, returning, hauling, or recharging!
-        if (bot.state !== 'IDLE') {
+        if (bot.state !== 'IDLE' && !(bot.state === 'RECHARGING' && bot.dockedBuildingId)) {
             AudioFX.playAlert();
             GameState.showToast(
                 'SRV-02 BUSY · DISPATCH LOCKED',
@@ -3732,11 +4287,27 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         const scanSec = getSurveyScanDuration();
         const rechargeSec = getSurveyRechargeDuration();
+        const adapter = createRoverAdapter('survey', bot);
+        const requiredBattery = getDispatchBatteryRequirement(adapter, col, row, 92, 96, 0);
+        if (!canDispatchRover(adapter, col, row, 92, 96, 0)) {
+            GameState.showToast(
+                'LOW BATTERY · SCAN DISPATCH HELD',
+                `SRV-02 needs ${Math.ceil(requiredBattery)}% charge for the estimated round trip and safety reserve.`,
+                'amber',
+                4.5
+            );
+            GameState.emit('BUILDER_UPDATED');
+            return;
+        }
         bot.targetCol = col;
         bot.targetRow = row;
         bot.scanProgress = 0;
         bot.scanDuration = scanSec;
         bot.needsRechargeAfterReturn = true;
+        bot.dockedBuildingId = null;
+        bot.dockTargetBuildingId = null;
+        bot.emergencyDocked = false;
+        bot.dockElapsedSec = 0;
 
         const dest = tileCenter(col, row);
         const dist = Math.hypot(dest.x - bot.x, dest.y - bot.y);
@@ -3758,12 +4329,13 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             b.paused
                 ? `Waypoint [${code}] queued for SRV-02. Unpause to drive & run ${scanSec}s lidar sweep.`
                 : anom && anom.discovered && anom.type === 'wreckage' && !anom.scanned
-                    ? `SRV-02 rolling to Precursor Wreckage at [${code}] (${scanSec}s scan, then returns to Lander for ${rechargeSec}s recharge).`
-                    : `SRV-02 rolling to [${code}] (passive 3×3 trail vision + ${scanSec}s 5×5 sweep, then ${rechargeSec}s Hub recharge).`,
+                    ? `SRV-02 rolling to Precursor Wreckage at [${code}] (${scanSec}s scan, then returns to shelter for up to ${rechargeSec}s recharge).`
+                    : `SRV-02 rolling to [${code}] (passive 3×3 trail vision + ${scanSec}s 5×5 sweep, then recharges at its shelter).`,
             'emerald',
             4.6
         );
         GameState.emit('BUILDER_UPDATED');
+        ActiveSave.save('survey');
     }
 
     function completeSurveySweep(col, row) {
@@ -3783,10 +4355,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         bot.pulseY = center.y;
         bot.scanProgress = 0;
 
-        // After completing a scan, SRV-02 returns to the Lunar Lander & recharges (25s default, 10s with Fast-Charge)
-        bot.state = 'RETURNING';
-        bot.targetCol = b.landerCol + 1;
-        bot.targetRow = b.landerRow + 1;
+        setRoverReturnTarget(createRoverAdapter('survey', bot));
         bot.needsRechargeAfterReturn = true;
 
         b.ripples.push({
@@ -3832,12 +4401,12 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             AudioFX.playAllRestored();
             GameState.showToast(
                 `PRECURSOR WRECKAGE SALVAGED · [${coordCode(salvagedWreck.col, salvagedWreck.row)}]`,
-                `Recovered: ${reward.label}. SRV-02 returning to Lander Hub for ${chargeLabel}.`,
+                `Recovered: ${reward.label}. SRV-02 returning to its shelter for ${chargeLabel}.`,
                 'emerald',
                 7.0
             );
             GameState.emit('BUILDER_UPDATED');
-            ActiveSave.save('survey');
+            ActiveSave.save('autosave');
             return;
         }
 
@@ -3852,7 +4421,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             });
             GameState.showToast(
                 `ANOMALIES DETECTED · SECTOR [${code}]`,
-                `5×5 sweep revealed ${labels.join(', ')}. SRV-02 returning to Lander for ${chargeLabel}.`,
+                `5×5 sweep revealed ${labels.join(', ')}. SRV-02 returning to its shelter for ${chargeLabel}.`,
                 'cyan',
                 7.2
             );
@@ -3861,8 +4430,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             GameState.showToast(
                 `LIDAR SWEEP COMPLETE · [${code}]`,
                 sweep.newlyRevealed > 0
-                    ? `Charted ${sweep.newlyRevealed} new tiles (${getActiveExploredStats().pct}% explored). SRV-02 returning to Hub for ${chargeLabel}.`
-                    : `Sector [${code}] mapped. SRV-02 returning to Lander Hub for ${chargeLabel}.`,
+                    ? `Charted ${sweep.newlyRevealed} new tiles (${getActiveExploredStats().pct}% explored). SRV-02 returning to its shelter for ${chargeLabel}.`
+                    : `Sector [${code}] mapped. SRV-02 returning to its shelter for ${chargeLabel}.`,
                 'cyan',
                 5.0
             );
@@ -3870,7 +4439,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         recalcColonyBudgets();
         GameState.emit('BUILDER_UPDATED');
-        ActiveSave.save('survey');
+        ActiveSave.save('autosave');
     }
 
     function canAfford(buildId) {
@@ -3994,7 +4563,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 GameState.emit('BUILDER_UPDATED');
                 return;
             }
-            if (bot.state !== 'IDLE') {
+            if (
+                bot.state !== 'IDLE' &&
+                !(bot.state === 'RECHARGING' && bot.dockedBuildingId)
+            ) {
                 AudioFX.playAlert();
                 GameState.showToast(
                     'SRV-02 BUSY · DISPATCH LOCKED',
@@ -4843,6 +5415,14 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         // Helper: move any rover smoothly along a road-preferring, building/crater-avoiding A* path
         // with 2.5x speed boost on Sintered Roads and passive 3x3 trail vision for Survey Bot (SRV-02)!
         function stepRoverToward(rover, targetCol, targetRow, baseSpeedPx, stepDt) {
+            const adapter = getRoverAdapters().find((candidate) => candidate.rover === rover);
+            if (adapter && adapter.batteryPct <= 0 && !adapter.dockedBuildingId) {
+                adapter.state = 'STRANDED';
+                rover.targetCol = null;
+                rover.targetRow = null;
+                rover.dockTargetBuildingId = null;
+                return false;
+            }
             const pathKey = `${targetCol},${targetRow}|${b.roads ? b.roads.length : 0}|${b.structures ? b.structures.length : 0}|${b.activeTier || 1}`;
             if (
                 rover.pathTargetKey !== pathKey ||
@@ -4868,6 +5448,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             const fleetMult = 1 + (b.roverUpgradeTier || 0) * 0.2;
             const speedMult = (onRoad ? 2.5 : 1.0) * fleetMult;
             const moveStep = baseSpeedPx * speedMult * stepDt;
+            const movementSeconds =
+                dist > 0.5
+                    ? Math.min(stepDt, dist / (baseSpeedPx * speedMult))
+                    : 0;
 
             if (dist > 0.5) {
                 const desiredAngle = Math.atan2(dy, dx);
@@ -4904,6 +5488,15 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 if (!onRoad && Math.random() < stepDt * 16) {
                     spawnRegolithDust(rover.x, rover.y, 1, 0.75);
                 }
+            }
+
+            if (adapter && movementSeconds > 0) {
+                const loadFraction = getRoverLoadFraction(adapter);
+                const drainPct =
+                    ROVER_TUNING.travelDrainPctPerSimSecond *
+                    movementSeconds *
+                    (1 + ROVER_TUNING.loadDrainMultiplier * loadFraction);
+                adapter.batteryPct -= drainPct;
             }
 
             // Passive 3x3 trail vision while SRV-02 enters each new tile in transit
@@ -4968,9 +5561,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     bot.faultRepairProgress = 0;
                     // Resume haul cleanly if carrying or assigned a pod!
                     if (bot.carryingPod) {
-                        bot.state = 'HAULING_BACK';
-                        bot.targetCol = b.landerCol;
-                        bot.targetRow = b.landerRow;
+                        setRoverReturnTarget(createRoverAdapter('survey', bot), 'HAULING_BACK');
                     } else if (bot.haulPodId) {
                         const p = b.supplyPods.find((x) => x.id === bot.haulPodId);
                         if (p) {
@@ -4981,10 +5572,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                             bot.haulPodId = null;
                             bot.state = 'IDLE';
                         }
-                    } else if (bot.needsRechargeAfterReturn) {
-                        bot.state = 'RETURNING';
-                        bot.targetCol = b.landerCol + 1;
-                        bot.targetRow = b.landerRow + 1;
+                    } else if (bot.needsRechargeAfterReturn || !bot.dockedBuildingId) {
+                        setRoverReturnTarget(createRoverAdapter('survey', bot));
                     } else {
                         bot.state = 'IDLE';
                     }
@@ -4997,7 +5586,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         4.2
                     );
                     GameState.emit('BUILDER_UPDATED');
-                    ActiveSave.save('repair');
+                    ActiveSave.save('autosave');
                 }
             }
         } else if (bot.state === 'MOVING' && bot.targetCol !== null && bot.targetRow !== null) {
@@ -5016,41 +5605,20 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 completeSurveySweep(bot.targetCol, bot.targetRow);
             }
         } else if (bot.state === 'RETURNING') {
-            const arrived = stepRoverToward(bot, b.landerCol + 1, b.landerRow + 1, 96, roverDt);
+            const adapter = createRoverAdapter('survey', bot);
+            const shelter = ensureRoverDockTarget(adapter);
+            const arrived = stepRoverToward(bot, shelter.col, shelter.row, 96, roverDt);
             if (arrived) {
-                bot.targetCol = null;
-                bot.targetRow = null;
-                bot.onRoad = false;
-                if (bot.needsRechargeAfterReturn) {
-                    const rc = getSurveyRechargeDuration();
-                    bot.state = 'RECHARGING';
-                    bot.rechargeDuration = rc;
-                    bot.rechargeRemaining = rc;
-                    bot.needsRechargeAfterReturn = false;
-                    AudioFX.playStepTap();
-                } else {
-                    bot.state = 'IDLE';
-                }
+                const overflow =
+                    getShelterUse(shelter.id, bot) >= shelter.capacity &&
+                    !bot.emergencyDocked;
+                snapRoverIntoShelter(adapter, shelter.id, overflow);
+                bot.needsRechargeAfterReturn = false;
+                bot.rechargeRemaining = 0;
                 GameState.emit('BUILDER_UPDATED');
             }
         } else if (bot.state === 'RECHARGING') {
             bot.onRoad = false;
-            // Pause SRV-02 recharging while Safe Mode / Shield Grid is ON
-            if (!isSafeModeOn() && !b.resources.brownout) {
-                bot.rechargeRemaining = Math.max(0, (bot.rechargeRemaining || 0) - simScaledDt);
-                if (bot.rechargeRemaining <= 0) {
-                    bot.state = 'IDLE';
-                    bot.rechargeRemaining = 0;
-                    AudioFX.playRechargeFull();
-                    GameState.showToast(
-                        'SRV-02 RECHARGED · READY FOR DISPATCH',
-                        'Lidar capacitors at 100%. Survey Bot is ready for next 5×5 sweep or pod retrieval.',
-                        'emerald',
-                        4.0
-                    );
-                    GameState.emit('BUILDER_UPDATED');
-                }
-            }
         } else if (bot.state === 'HAULING_OUT' && bot.haulPodId) {
             const pod = b.supplyPods.find((p) => p.id === bot.haulPodId);
             if (!pod) {
@@ -5075,31 +5643,20 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 if (bot.loadProgress >= 1) {
                     pod.status = 'IN_TRANSIT_CARGO';
                     bot.carryingPod = pod;
-                    bot.state = 'HAULING_BACK';
-                    bot.targetCol = b.landerCol;
-                    bot.targetRow = b.landerRow;
+                    setRoverReturnTarget(createRoverAdapter('survey', bot), 'HAULING_BACK');
                     AudioFX.playSelect();
                     GameState.emit('BUILDER_UPDATED');
                 }
             }
         } else if (bot.state === 'HAULING_BACK' && bot.carryingPod) {
-            const arrived = stepRoverToward(bot, b.landerCol, b.landerRow, 86, roverDt);
+            const adapter = createRoverAdapter('survey', bot);
+            const shelter = ensureRoverDockTarget(adapter);
+            const arrived = stepRoverToward(bot, shelter.col, shelter.row, 86, roverDt);
             if (arrived) {
                 const delivered = bot.carryingPod;
                 bot.carryingPod = null;
                 bot.haulPodId = null;
-                bot.targetCol = null;
-                bot.targetRow = null;
-                bot.onRoad = false;
-                // Park neatly on Lander bay tile
-                const parkCol = b.landerCol + 1;
-                const parkRow = b.landerRow + 1;
-                const park = tileCenter(parkCol, parkRow);
-                bot.x = park.x;
-                bot.y = park.y;
-                bot.col = parkCol;
-                bot.row = parkRow;
-                bot.state = 'IDLE';
+                snapRoverIntoShelter(adapter, shelter.id);
                 finalizePodDelivery(delivered, 'SRV-02');
             }
         } else {
@@ -5108,6 +5665,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         // Dedicated Cargo Rover Fleet (CRG-01..N): parallel pod retrieval & automated road haulage
         const cargoFleet = ensureCargoFleet();
+        autoMigrateDockedRoversToGarages();
         const getReservedHoppers = (excludeId) => {
             const set = new Set();
             for (let j = 0; j < cargoFleet.length; j++) {
@@ -5126,7 +5684,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         for (let rIdx = 0; rIdx < cargoFleet.length; rIdx++) {
             const cr = cargoFleet[rIdx];
-            const parkSlot = getCargoParkSlot(rIdx);
+            const adapter = createRoverAdapter('cargo', cr);
 
             if (cr.radiationFault) {
                 cr.onRoad = false;
@@ -5140,9 +5698,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         cr.faultRepairing = false;
                         cr.faultRepairProgress = 0;
                         if (cr.carryingPod) {
-                            cr.state = 'HAULING_BACK';
-                            cr.targetCol = b.landerCol;
-                            cr.targetRow = b.landerRow;
+                            setRoverReturnTarget(adapter, 'HAULING_BACK');
                         } else if (cr.haulPodId) {
                             const p = b.supplyPods.find((x) => x.id === cr.haulPodId);
                             if (p) {
@@ -5154,7 +5710,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                                 cr.state = 'IDLE';
                             }
                         } else {
-                            cr.state = 'IDLE';
+                            setRoverReturnTarget(adapter);
                         }
                         b.ripples.push({ x: cr.x, y: cr.y, age: 0, maxAge: 1.0, color: '#10b981' });
                         AudioFX.playObjectRestored();
@@ -5165,14 +5721,14 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                             4.0
                         );
                         GameState.emit('BUILDER_UPDATED');
-                        ActiveSave.save('repair');
+                        ActiveSave.save('autosave');
                     }
                 }
             } else if (cr.state === 'HAULING_OUT' && cr.haulPodId) {
                 const pod = b.supplyPods.find((p) => p.id === cr.haulPodId);
                 if (!pod) {
                     cr.haulPodId = null;
-                    cr.state = 'RETURNING';
+                    setRoverReturnTarget(adapter);
                 } else {
                     const arrived = stepRoverToward(cr, pod.col, pod.row, 108, roverDt);
                     if (arrived) {
@@ -5192,31 +5748,27 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     if (cr.loadProgress >= 1) {
                         pod.status = 'IN_TRANSIT_CARGO';
                         cr.carryingPod = pod;
-                        cr.state = 'HAULING_BACK';
-                        cr.targetCol = b.landerCol;
-                        cr.targetRow = b.landerRow;
+                        setRoverReturnTarget(adapter, 'HAULING_BACK');
                         AudioFX.playSelect();
                         GameState.emit('BUILDER_UPDATED');
                     }
                 }
             } else if (cr.state === 'HAULING_BACK' && cr.carryingPod) {
-                const arrived = stepRoverToward(cr, b.landerCol, b.landerRow, 102, roverDt);
+                const shelter = ensureRoverDockTarget(adapter);
+                const arrived = stepRoverToward(cr, shelter.col, shelter.row, 102, roverDt);
                 if (arrived) {
                     const delivered = cr.carryingPod;
                     cr.carryingPod = null;
                     cr.haulPodId = null;
-                    cr.onRoad = false;
+                    snapRoverIntoShelter(adapter, shelter.id);
                     finalizePodDelivery(delivered, cr.callsign);
-                    cr.state = 'RETURNING';
-                    cr.targetCol = parkSlot.col;
-                    cr.targetRow = parkSlot.row;
                 }
             } else if (cr.state === 'RES_TO_PICKUP') {
                 const job = cr.haulJob;
                 const src = job && b.structures.find((s) => s.id === job.structId);
                 if (!job || !src || !src.connectedToHub) {
                     cr.haulJob = null;
-                    cr.state = 'RETURNING';
+                    setRoverReturnTarget(adapter);
                 } else {
                     const arrived = stepRoverToward(cr, job.pickupCol, job.pickupRow, 108, roverDt);
                     if (arrived) {
@@ -5230,7 +5782,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 const src = job && b.structures.find((s) => s.id === job.structId);
                 if (!job || !src) {
                     cr.haulJob = null;
-                    cr.state = 'RETURNING';
+                    setRoverReturnTarget(adapter);
                 } else {
                     cr.loadProgress = Math.min(
                         1,
@@ -5309,48 +5861,58 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     const nextJob = stormSafe
                         ? findBestHaulJob(b, cr, BUILD_CATALOG, getReservedHoppers(cr.id))
                         : null;
-                    if (nextJob) {
+                    if (
+                        nextJob &&
+                        canDispatchRover(adapter, nextJob.pickupCol, nextJob.pickupRow, 108, 102, 1)
+                    ) {
                         cr.haulJob = nextJob;
+                        cr.dockedBuildingId = null;
+                        cr.dockTargetBuildingId = null;
+                        cr.emergencyDocked = false;
+                        cr.dockElapsedSec = 0;
                         cr.targetCol = nextJob.pickupCol;
                         cr.targetRow = nextJob.pickupRow;
                         cr.state = 'RES_TO_PICKUP';
                     } else {
-                        cr.state = 'RETURNING';
-                        cr.targetCol = parkSlot.col;
-                        cr.targetRow = parkSlot.row;
+                        setRoverReturnTarget(adapter);
                     }
                     GameState.emit('BUILDER_UPDATED');
                 }
             } else if (cr.state === 'RETURNING') {
-                const arrived = stepRoverToward(cr, parkSlot.col, parkSlot.row, 108, roverDt);
+                const shelter = ensureRoverDockTarget(adapter);
+                const arrived = stepRoverToward(cr, shelter.col, shelter.row, 108, roverDt);
                 if (arrived) {
-                    const park = tileCenter(parkSlot.col, parkSlot.row);
-                    cr.x = park.x;
-                    cr.y = park.y;
-                    cr.col = parkSlot.col;
-                    cr.row = parkSlot.row;
-                    cr.targetCol = null;
-                    cr.targetRow = null;
-                    cr.onRoad = false;
+                    const overflow =
+                        getShelterUse(shelter.id, cr) >= shelter.capacity &&
+                        !cr.emergencyDocked;
+                    snapRoverIntoShelter(adapter, shelter.id, overflow);
                     if (cr.resourceCargo && getCargoTotal(cr.resourceCargo) > 0.05) {
                         unloadCargoToColony(cr.resourceCargo, b.resources);
                         cr.resourceCargo = null;
                         recalcColonyBudgets();
                     }
-                    cr.state = 'IDLE';
                     GameState.emit('BUILDER_UPDATED');
                 }
+            } else if (cr.state === 'RECHARGING' && !cr.dockedBuildingId) {
+                setRoverReturnTarget(adapter);
             } else {
                 cr.onRoad = false;
                 const stormSafe =
                     !isSafeModeOn() && !(b.solarFlare && b.solarFlare.state === 'ACTIVE');
-                if (cr.state === 'IDLE' && stormSafe) {
+                if ((cr.state === 'IDLE' || cr.state === 'RECHARGING') && stormSafe && cr.dockedBuildingId) {
                     cr.haulScanCooldown = (cr.haulScanCooldown || 0) - dt;
                     if (cr.haulScanCooldown <= 0) {
                         cr.haulScanCooldown = 0.5 + rIdx * 0.12;
                         const job = findBestHaulJob(b, cr, BUILD_CATALOG, getReservedHoppers(cr.id));
-                        if (job) {
+                        if (
+                            job &&
+                            canDispatchRover(adapter, job.pickupCol, job.pickupRow, 108, 102, 1)
+                        ) {
                             cr.haulJob = job;
+                            cr.dockedBuildingId = null;
+                            cr.dockTargetBuildingId = null;
+                            cr.emergencyDocked = false;
+                            cr.dockElapsedSec = 0;
                             cr.targetCol = job.pickupCol;
                             cr.targetRow = job.pickupRow;
                             cr.loadProgress = 0;
@@ -5367,6 +5929,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             }
         }
         syncLegacyCargoSummary();
+        updateRoverBatteryPolicies();
 
         // Autonomous Repair Bot (REP-01 — deployed by Tier 4 Maintenance Bay)
         const maintBay = b.structures.find((s) => s.type === 'maintenance_bay');
@@ -5706,6 +6269,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             Math.min(res.powerCapacityKwh, res.powerStoredKwh + res.powerNetKw * simHours)
         );
         res.brownout = res.powerStoredKwh <= 0.1 && res.powerNetKw < 0;
+        advanceRoverCharging(simScaledDt);
 
         if (res.regolithPerHr > 0) {
             res.regolith = addCappedResource(res.regolith, res.regolithPerHr * simHours, res.regolithCap);
@@ -6536,6 +7100,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
     function drawSurveyBotRover(ctx, timeSec) {
         const b = GameState.builder;
         const bot = b.surveyBot;
+        if (bot.dockedBuildingId) return;
         const sh = getShadowOffset(5.5);
 
         // Fading regolith wheel tracks
@@ -6819,6 +7384,92 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         }
     }
 
+    function drawShelterBayStatus(ctx) {
+        const adapters = getRoverAdapters();
+        getShelters().forEach((shelter) => {
+            const structure = shelter.structure;
+            const footprint = structure
+                ? getFootprintSize(structure)
+                : { w: 1, h: 1 };
+            const center = getFootprintCenterPx(
+                shelter.col,
+                shelter.row,
+                footprint.w,
+                footprint.h,
+                TILE_SIZE
+            );
+            const occupants = adapters.filter(
+                (adapter) => adapter.dockedBuildingId === shelter.id
+            );
+            const positions = shelter.isLander
+                ? [
+                      [-TILE_SIZE * 0.13, TILE_SIZE * 0.19],
+                      [TILE_SIZE * 0.13, TILE_SIZE * 0.19],
+                  ]
+                : [
+                      [-TILE_SIZE * 0.2, -TILE_SIZE * 0.12],
+                      [TILE_SIZE * 0.2, -TILE_SIZE * 0.12],
+                      [-TILE_SIZE * 0.2, TILE_SIZE * 0.17],
+                  ];
+            occupants.slice(0, positions.length).forEach((adapter, index) => {
+                const [dx, dy] = positions[index];
+                const charging =
+                    adapter.batteryPct < ROVER_TUNING.batteryCapacityPct &&
+                    !isSafeModeOn() &&
+                    !GameState.builder.resources.brownout &&
+                    isShelterOnline(shelter.id) &&
+                    GameState.builder.resources.powerStoredKwh >
+                        Math.max(
+                            GameState.builder.resources.powerCapacityKwh *
+                                (ROVER_TUNING.colonyPowerReservePct / 100),
+                            ROVER_TUNING.minimumColonyPowerReserveKwh
+                        );
+                ctx.fillStyle = charging
+                    ? '#22d3ee'
+                    : adapter.rover.emergencyDocked
+                        ? '#f59e0b'
+                        : '#34d399';
+                ctx.strokeStyle = '#0b111c';
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(center.x + dx, center.y + dy, Math.max(2.5, TILE_SIZE * 0.055), 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+            });
+
+            if (occupants.some((adapter) => adapter.batteryPct < ROVER_TUNING.batteryCapacityPct)) {
+                const canCharge =
+                    !isSafeModeOn() &&
+                    !GameState.builder.resources.brownout &&
+                    isShelterOnline(shelter.id) &&
+                    GameState.builder.resources.powerStoredKwh >
+                        Math.max(
+                            GameState.builder.resources.powerCapacityKwh *
+                                (ROVER_TUNING.colonyPowerReservePct / 100),
+                            ROVER_TUNING.minimumColonyPowerReserveKwh
+                        );
+                ctx.save();
+                ctx.font = `700 ${Math.max(7, TILE_SIZE * 0.12)}px "IBM Plex Mono", monospace`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = 'rgba(5, 10, 18, 0.88)';
+                ctx.fillRect(
+                    center.x + TILE_SIZE * 0.17,
+                    center.y + TILE_SIZE * 0.15,
+                    TILE_SIZE * 0.3,
+                    TILE_SIZE * 0.16
+                );
+                ctx.fillStyle = canCharge ? '#22d3ee' : '#f59e0b';
+                ctx.fillText(
+                    canCharge ? 'CHG' : 'HOLD',
+                    center.x + TILE_SIZE * 0.32,
+                    center.y + TILE_SIZE * 0.23
+                );
+                ctx.restore();
+            }
+        });
+    }
+
     function drawCargoRover(ctx, timeSec) {
         const fleet = ensureCargoFleet();
         for (let idx = 0; idx < fleet.length; idx++) {
@@ -6827,7 +7478,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
     }
 
     function drawSingleCargoRover(ctx, cr, timeSec) {
-        if (!cr) return;
+        if (!cr || cr.dockedBuildingId) return;
         const sh = getShadowOffset(6);
 
         // Fading wheel tracks
@@ -9393,6 +10044,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         drawPerimeterLockOverlay(ctx, scale)
 
         // 7. Mobile Survey Bot (SRV-02), Cargo Rover (CRG-01), & Autonomous Repair Bot (REP-01)
+        drawShelterBayStatus(ctx);
         drawCargoRover(ctx, timeSec);
         drawRepairBot(ctx, timeSec);
         drawSurveyBotRover(ctx, timeSec);
@@ -9757,6 +10409,172 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         return true;
     }
 
+    function getRoverControlState() {
+        return getRoverAdapters().map((adapter) => {
+            const shelter = getShelter(adapter.dockedBuildingId);
+            const needsCharge =
+                adapter.isDocked && adapter.batteryPct < ROVER_TUNING.batteryCapacityPct;
+            const chargePausedReason = !needsCharge
+                ? ''
+                : isSafeModeOn()
+                    ? 'SAFE MODE'
+                    : GameState.builder.resources.brownout
+                        ? 'BROWNOUT'
+                        : !isShelterOnline(adapter.dockedBuildingId)
+                            ? 'SHELTER OFFLINE'
+                            : GameState.builder.resources.powerStoredKwh <=
+                                Math.max(
+                                    GameState.builder.resources.powerCapacityKwh *
+                                        (ROVER_TUNING.colonyPowerReservePct / 100),
+                                    ROVER_TUNING.minimumColonyPowerReserveKwh
+                                )
+                                ? 'POWER RESERVE'
+                                : '';
+            return {
+                id: adapter.id,
+                kind: adapter.kind,
+                label:
+                    adapter.kind === 'survey'
+                        ? 'SRV-02'
+                        : adapter.rover.callsign || adapter.id.toUpperCase(),
+                state: adapter.state,
+                batteryPct: Math.round(adapter.batteryPct),
+                homeBuildingId: adapter.homeBuildingId,
+                dockedBuildingId: adapter.dockedBuildingId,
+                chargePausedReason:
+                    adapter.batteryPct < ROVER_TUNING.batteryCapacityPct &&
+                    !isSafeModeOn() &&
+                    !GameState.builder.resources.brownout &&
+                    shelter &&
+                    !isShelterOnline(shelter.id)
+                        ? 'SHELTER OFFLINE'
+                        : chargePausedReason,
+                isCharging:
+                    adapter.state === 'RECHARGING' &&
+                    adapter.batteryPct < ROVER_TUNING.batteryCapacityPct &&
+                    !isSafeModeOn() &&
+                    !GameState.builder.resources.brownout &&
+                    Boolean(shelter && isShelterOnline(shelter.id)) &&
+                    GameState.builder.resources.powerStoredKwh >
+                        Math.max(
+                            GameState.builder.resources.powerCapacityKwh *
+                                (ROVER_TUNING.colonyPowerReservePct / 100),
+                            ROVER_TUNING.minimumColonyPowerReserveKwh
+                        ),
+                isStranded: adapter.state === 'STRANDED',
+                isDocked: adapter.isDocked,
+            };
+        });
+    }
+
+    function getShelterControlState(shelterId) {
+        const shelter = getShelter(shelterId);
+        if (!shelter) return null;
+        const occupants = getRoverControlState().filter(
+            (rover) => rover.dockedBuildingId === shelter.id
+        );
+        return {
+            id: shelter.id,
+            label: shelter.isLander ? 'Lander Integrated Shelter' : 'Rover Garage',
+            capacity: shelter.capacity,
+            online: isShelterOnline(shelter.id),
+            occupants,
+        };
+    }
+
+    function getShelterOptions() {
+        return getShelterCandidates().map((shelter) => ({
+            id: shelter.id,
+            label: shelter.isLander ? 'LANDER' : `GARAGE ${shelter.id.toUpperCase()}`,
+            capacity: shelter.capacity,
+            reserved: getShelterUse(shelter.id),
+            online: isShelterOnline(shelter.id),
+        }));
+    }
+
+    function assignRoverHome(roverId, shelterId) {
+        const adapter = getRoverAdapters().find((item) => item.id === roverId);
+        const target = getShelter(shelterId);
+        if (!adapter || !target || !isShelterOnline(shelterId)) {
+            GameState.showToast(
+                'SHELTER ASSIGNMENT FAILED',
+                'Select an existing, online Lander shelter or Rover Garage.',
+                'amber',
+                4.0
+            );
+            return false;
+        }
+        if (adapter.homeBuildingId === shelterId) return true;
+
+        if (!hasOpenShelterBay(target, adapter.rover)) {
+            const occupant = getRoverAdapters().find(
+                (other) =>
+                    other.rover !== adapter.rover &&
+                    other.dockedBuildingId === shelterId &&
+                    other.homeBuildingId === shelterId &&
+                    other.state !== 'STRANDED'
+            );
+            const current = getShelter(adapter.dockedBuildingId || adapter.homeBuildingId);
+            if (
+                !occupant ||
+                !adapter.dockedBuildingId ||
+                !current ||
+                current.id === shelterId ||
+                !isShelterOnline(current.id)
+            ) {
+                GameState.showToast(
+                    'SHELTER BAY FULL',
+                    'That shelter has no free bay; a swap is available only with another docked rover.',
+                    'amber',
+                    4.0
+                );
+                return false;
+            }
+            occupant.homeBuildingId = current.id;
+            snapRoverIntoShelter(occupant, current.id);
+        }
+
+        adapter.homeBuildingId = shelterId;
+        if (adapter.dockedBuildingId) {
+            snapRoverIntoShelter(adapter, shelterId);
+        } else if (adapter.state === 'RETURNING') {
+            setRoverReturnTarget(adapter);
+        }
+        GameState.emit('BUILDER_UPDATED');
+        ActiveSave.save('autosave');
+        GameState.showToast(
+            'ROVER SHELTER ASSIGNED',
+            `${adapter.id.toUpperCase()} home shelter set to ${target.isLander ? 'Lander' : 'Garage'}.`,
+            'cyan',
+            3.5
+        );
+        return true;
+    }
+
+    function towStrandedRover(roverId) {
+        const adapter = getRoverAdapters().find((item) => item.id === roverId);
+        if (!adapter || adapter.state !== 'STRANDED') return false;
+        const shelter = chooseShelterForReturn(adapter);
+        const emergency =
+            getShelterUse(shelter.id, adapter.rover) >= shelter.capacity ||
+            !hasOpenShelterBay(shelter, adapter.rover);
+        adapter.dockedBuildingId = null;
+        adapter.batteryPct = Math.max(
+            adapter.batteryPct,
+            ROVER_TUNING.strandedRecoveryChargePct
+        );
+        snapRoverIntoShelter(adapter, shelter.id, emergency);
+        GameState.emit('BUILDER_UPDATED');
+        ActiveSave.save('autosave');
+        GameState.showToast(
+            'EMERGENCY TOW COMPLETE',
+            `${adapter.id.toUpperCase()} recovered to ${shelter.isLander ? 'Lander' : 'Garage'} shelter${emergency ? ' (temporary overflow bay)' : ''}.`,
+            'emerald',
+            4.0
+        );
+        return true;
+    }
+
     function upgradeRoverFleet() {
         const b = GameState.builder;
         if ((b.roverUpgradeTier || 0) >= 2) {
@@ -9895,6 +10713,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             }
         }
         ensureCargoFleet();
+        autoMigrateDockedRoversToGarages();
         recalcColonyBudgets();
         computeView(viewW, viewH, viewDpr);
     }
@@ -9964,6 +10783,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         hasFastChargeUnlocked,
         getSurveyScanDuration,
         getSurveyRechargeDuration,
+        getRoverControlState,
+        getShelterControlState,
+        getShelterOptions,
+        assignRoverHome,
+        towStrandedRover,
         setSpeed,
         togglePause,
         toggleSafeMode,

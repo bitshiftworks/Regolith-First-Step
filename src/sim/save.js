@@ -160,6 +160,13 @@ export const ActiveSave = (function createActiveSave() {
             ? cloneJSON(b.cargoRover.tracks.slice(-80))
             : [],
         },
+        cargoRovers: Array.isArray(b.cargoRovers)
+          ? cloneJSON(b.cargoRovers).map((rover) => ({
+              ...rover,
+              tracks: Array.isArray(rover.tracks) ? rover.tracks.slice(-80) : [],
+            }))
+          : [],
+        cargoFleetOwned: Number(b.cargoFleetOwned) || 0,
         repairBot: {
           ...cloneJSON(b.repairBot),
           tracks: Array.isArray(b.repairBot && b.repairBot.tracks)
@@ -331,6 +338,21 @@ export const ActiveSave = (function createActiveSave() {
         b.surveyBot.carryingPod = sb.surveyBot.carryingPod ? cloneJSON(sb.surveyBot.carryingPod) : null;
         b.surveyBot.loadProgress = Number(sb.surveyBot.loadProgress) || 0;
         b.surveyBot.needsRechargeAfterReturn = Boolean(sb.surveyBot.needsRechargeAfterReturn);
+        b.surveyBot.homeBuildingId = sb.surveyBot.homeBuildingId || 'lm-lander';
+        b.surveyBot.dockedBuildingId =
+          sb.surveyBot.dockedBuildingId ||
+          (['IDLE', 'RECHARGING'].includes(sb.surveyBot.state) ? 'lm-lander' : null);
+        b.surveyBot.dockTargetBuildingId = sb.surveyBot.dockTargetBuildingId || null;
+        b.surveyBot.batteryPct = Number.isFinite(Number(sb.surveyBot.batteryPct))
+          ? Math.max(0, Math.min(100, Number(sb.surveyBot.batteryPct)))
+          : 100;
+        b.surveyBot.emergencyDocked = Boolean(sb.surveyBot.emergencyDocked);
+        b.surveyBot.dockElapsedSec = Math.max(0, Number(sb.surveyBot.dockElapsedSec) || 0);
+        if (sb.surveyBot.state === 'RECHARGING' && sb.surveyBot.batteryPct === undefined) {
+          b.surveyBot.state = 'IDLE';
+          b.surveyBot.rechargeRemaining = 0;
+          b.surveyBot.needsRechargeAfterReturn = false;
+        }
       }
 
       if (sb.cargoRover) {
@@ -339,6 +361,16 @@ export const ActiveSave = (function createActiveSave() {
         b.cargoRover.radiationFault = Boolean(b.cargoRover.radiationFault);
         b.cargoRover.faultRepairing = Boolean(b.cargoRover.faultRepairing);
         b.cargoRover.faultRepairProgress = Number(b.cargoRover.faultRepairProgress) || 0;
+        b.cargoRover.homeBuildingId = sb.cargoRover.homeBuildingId || 'lm-lander';
+        b.cargoRover.dockedBuildingId =
+          sb.cargoRover.dockedBuildingId ||
+          (sb.cargoRover.state === 'IDLE' ? 'lm-lander' : null);
+        b.cargoRover.dockTargetBuildingId = sb.cargoRover.dockTargetBuildingId || null;
+        b.cargoRover.batteryPct = Number.isFinite(Number(sb.cargoRover.batteryPct))
+          ? Math.max(0, Math.min(100, Number(sb.cargoRover.batteryPct)))
+          : 100;
+        b.cargoRover.emergencyDocked = Boolean(sb.cargoRover.emergencyDocked);
+        b.cargoRover.dockElapsedSec = Math.max(0, Number(sb.cargoRover.dockElapsedSec) || 0);
       } else {
         b.cargoRover.unlocked = false;
         b.cargoRover.count = 0;
@@ -346,6 +378,25 @@ export const ActiveSave = (function createActiveSave() {
         b.cargoRover.haulPodId = null;
         b.cargoRover.carryingPod = null;
       }
+      b.cargoRovers = Array.isArray(sb.cargoRovers)
+        ? cloneJSON(sb.cargoRovers).map((rover) => ({
+            ...rover,
+            homeBuildingId: rover.homeBuildingId || 'lm-lander',
+            dockedBuildingId:
+              rover.dockedBuildingId || (rover.state === 'IDLE' ? 'lm-lander' : null),
+            dockTargetBuildingId: rover.dockTargetBuildingId || null,
+            batteryPct: Number.isFinite(Number(rover.batteryPct))
+              ? Math.max(0, Math.min(100, Number(rover.batteryPct)))
+              : 100,
+            emergencyDocked: Boolean(rover.emergencyDocked),
+            dockElapsedSec: Math.max(0, Number(rover.dockElapsedSec) || 0),
+            tracks: Array.isArray(rover.tracks) ? rover.tracks.slice(-80) : [],
+          }))
+        : [];
+      b.cargoFleetOwned = Math.max(
+        0,
+        Math.floor(Number(sb.cargoFleetOwned) || Number(b.cargoRover.count) || b.cargoRovers.length)
+      );
 
       if (sb.repairBot && typeof sb.repairBot === 'object') {
         Object.assign(b.repairBot, cloneJSON(sb.repairBot));
