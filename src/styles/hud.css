@@ -545,6 +545,22 @@
   color: #f8fafc;
 }
 
+.cloud-account-status {
+  padding: 7px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  white-space: normal;
+}
+
+.cloud-account-status[data-state="error"] {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
 .hud-menu-dropdown .hud-abort-btn {
   border-color: rgba(244, 63, 94, 0.42);
   color: #fda4af;

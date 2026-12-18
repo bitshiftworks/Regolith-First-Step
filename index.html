@@ -168,6 +168,15 @@
           <button id="btn-builder-feedback" class="hud-menu-item feedback-hud-btn" type="button" role="menuitem">
             SEND FEEDBACK
           </button>
+          <div id="cloud-account-status" class="cloud-account-status" role="status" aria-live="polite">
+            GUEST · SAVING LOCALLY
+          </div>
+          <button id="btn-google-sign-in" class="hud-menu-item" type="button" role="menuitem">
+            SIGN IN WITH GOOGLE
+          </button>
+          <button id="btn-google-sign-out" class="hud-menu-item is-hidden" type="button" role="menuitem">
+            SIGN OUT
+          </button>
           <div class="hud-menu-sep" role="separator"></div>
           <button id="btn-hud-abort" class="hud-menu-item hud-abort-btn is-hidden" type="button" role="menuitem">
             ABORT / NEW RUN
@@ -1603,6 +1612,39 @@
       </div>
     </div>
   </div>
+  <div id="cloud-conflict-overlay" class="stage-overlay is-hidden" role="dialog" aria-modal="true"
+    aria-labelledby="cloud-conflict-title">
+    <div class="stage-card cloud-conflict-card">
+      <div class="stage-header">
+        <div>
+          <div class="hud-label">CLOUD SAVE CONFLICT</div>
+          <h2 id="cloud-conflict-title" class="stage-title">Choose a Colony Save</h2>
+        </div>
+      </div>
+      <div class="stage-body">
+        <p class="stage-lead">
+          This device and your cloud account both have a colony. Choose which copy to keep, or defer the decision.
+        </p>
+        <p id="cloud-conflict-details" class="cloud-conflict-details" aria-live="polite"></p>
+      </div>
+      <div class="stage-footer cloud-conflict-actions">
+        <button id="btn-cloud-keep-local" class="secondary-btn" type="button">
+          KEEP LOCAL &amp; UPLOAD
+        </button>
+        <button id="btn-cloud-restore" class="primary-action-btn" type="button">
+          RESTORE CLOUD
+        </button>
+        <button id="btn-cloud-cancel" class="secondary-btn" type="button">
+          NOT NOW
+        </button>
+      </div>
+    </div>
+  </div>
+  <div id="build-version-stamp" class="build-version-stamp" aria-label="Build version"></div>
+  <script type="module">
+    document.getElementById('build-version-stamp').textContent =
+      `v${__APP_VERSION__} (${__BUILD_SHA__})`;
+  </script>
 </body>
 
 </html>

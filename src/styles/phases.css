@@ -2,6 +2,19 @@
    PHASES 1–3B: ORBIT SELECT, EVA PROLOGUE, MANIFEST & HUNKER DOWN
    ===================================================================== */
 
+.build-version-stamp {
+  position: fixed;
+  left: 10px;
+  bottom: max(6px, env(safe-area-inset-bottom));
+  z-index: 20;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0.75;
+  pointer-events: none;
+}
+
 /* --- PHASE 1 (ORBIT_SELECT) --- */
 .orbit-controls {
   position: fixed;

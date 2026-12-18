@@ -1,0 +1,371 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedInt(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    function isValidDisplayName(name) {
+      return name is string
+        && name.size() >= 1
+        && name.size() <= 18
+        && name.matches('^[^\\s](.*[^\\s])?$');
+    }
+
+    function isValidRegolithGamertag(value) {
+      return value is string
+        && value.size() >= 3
+        && value.size() <= 24
+        && value.matches('^[^\\s](.*[^\\s])?$')
+        && value.matches('^[a-zA-Z0-9_. -]+$');
+    }
+
+    function isValidRegolithGamertagId(gamertagLower) {
+      return gamertagLower is string
+        && gamertagLower.size() >= 3
+        && gamertagLower.size() <= 24
+        && gamertagLower == gamertagLower.lower()
+        && gamertagLower.matches('^[a-z0-9_. -]+$');
+    }
+
+    function isValidRegolithProfile(data) {
+      return data is map
+        && data.keys().hasAll(['gamertag', 'gamertagLower', 'updatedAt'])
+        && data.keys().hasOnly(['gamertag', 'gamertagLower', 'updatedAt'])
+        && isValidRegolithGamertag(data.gamertag)
+        && isValidRegolithGamertagId(data.gamertagLower)
+        && data.gamertagLower == data.gamertag.lower()
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRegolithGamertagClaim(data, userId) {
+      return data is map
+        && data.keys().hasAll(['uid'])
+        && data.keys().hasOnly(['uid'])
+        && data.uid is string
+        && data.uid == userId;
+    }
+
+    function regolithGamertagMatchesAfter(userId, gamertagLower) {
+      return existsAfter(/databases/$(database)/documents/gamertags/$(gamertagLower))
+        && getAfter(/databases/$(database)/documents/gamertags/$(gamertagLower)).data.uid == userId;
+    }
+
+    function regolithProfileMatchesAfter(userId, gamertagLower) {
+      return existsAfter(/databases/$(database)/documents/profiles/$(userId))
+        && getAfter(/databases/$(database)/documents/profiles/$(userId)).data.gamertagLower == gamertagLower;
+    }
+
+    function isValidRegolithSave(data) {
+      return data is map
+        && data.keys().hasAll(['saveSchemaVersion', 'payload', 'updatedAt'])
+        && data.keys().hasOnly(['saveSchemaVersion', 'payload', 'updatedAt'])
+        && data.saveSchemaVersion is int
+        && data.saveSchemaVersion == 1
+        && data.payload is string
+        && data.payload.size() <= 180000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCharacter(ch) {
+  return ch is string
+    && ch.size() >= 1
+    && ch.size() <= 16
+    && ch in [
+      'eggplant', 'chicken', 'onewheel', 'fish', 'margarita', 'nail_polish',
+      'dill_pickle', 'gummy_bear', 'peanut_butter', 'banjo', 'chancla'
+    ];
+}
+
+
+    function isValidSavedRun(sr) {
+      return sr is map
+        && sr.keys().hasAll(['level', 'score', 'butterFinishes', 'savedAt'])
+        && sr.keys().hasOnly(['level', 'score', 'butterFinishes', 'savedAt'])
+        && isBoundedInt(sr.level, 1, 10000)
+        && isBoundedInt(sr.score, 0, 10000000)
+        && isBoundedInt(sr.butterFinishes, 0, 1000000)
+        && sr.savedAt is timestamp;
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'highestLevel',
+          'topScore',
+          'totalButterFinishes',
+          'gamesPlayed',
+          'savedRun',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'highestLevel',
+          'topScore',
+          'totalButterFinishes',
+          'gamesPlayed',
+          'savedRun',
+          'selectedCharacter',
+          'charactersUnlocked',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidDisplayName(data.displayName)
+        && isBoundedInt(data.highestLevel, 1, 10000)
+        && isBoundedInt(data.topScore, 0, 10000000)
+        && isBoundedInt(data.totalButterFinishes, 0, 1000000)
+        && isBoundedInt(data.gamesPlayed, 0, 1000000)
+        && (data.savedRun == null || isValidSavedRun(data.savedRun))
+        && (!('selectedCharacter' in data) || isValidCharacter(data.selectedCharacter))
+        && (!('charactersUnlocked' in data) || data.charactersUnlocked is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'highestLevel',
+          'topScore',
+          'totalButterFinishes',
+          'gamesPlayed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'highestLevel',
+          'topScore',
+          'totalButterFinishes',
+          'gamesPlayed',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidDisplayName(data.displayName)
+        && isBoundedInt(data.highestLevel, 1, 10000)
+        && isBoundedInt(data.topScore, 0, 10000000)
+        && isBoundedInt(data.totalButterFinishes, 0, 1000000)
+        && isBoundedInt(data.gamesPlayed, 0, 1000000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isInitialStats(data) {
+      return data.highestLevel == 1
+        && data.topScore == 0
+        && data.totalButterFinishes == 0
+        && data.gamesPlayed == 0;
+    }
+
+    function userImmutableUnchanged() {
+      return incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+    }
+
+    function statsAreMonotonic() {
+      return incoming().topScore >= existing().topScore
+        && incoming().highestLevel >= existing().highestLevel
+        && incoming().totalButterFinishes >= existing().totalButterFinishes
+        && incoming().gamesPlayed >= existing().gamesPlayed;
+    }
+
+    // --- Owner-Isolated User Profiles ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && isInitialStats(incoming())
+        && incoming().savedRun == null
+        && incoming().keys().hasAll(['selectedCharacter', 'charactersUnlocked'])
+        && incoming().selectedCharacter == 'eggplant'
+        && incoming().charactersUnlocked == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && userImmutableUnchanged()
+        && (
+          // Action 1: Update display name / gamertag
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          ||
+          // Action 2: Record butter finish or run completion stats (with optional auto-saved checkpoint & 5-level milestone character unlock)
+          (
+            statsAreMonotonic()
+            && (
+              !('savedRun' in incoming().diff(existing()).affectedKeys())
+              || (incoming().savedRun != null && incoming().savedRun.savedAt == request.time)
+            )
+            && (
+              !('charactersUnlocked' in incoming().diff(existing()).affectedKeys())
+              || (
+                incoming().charactersUnlocked == true
+                && incoming().highestLevel >= 6
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'topScore',
+              'highestLevel',
+              'totalButterFinishes',
+              'gamesPlayed',
+              'savedRun',
+              'charactersUnlocked',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action 3: Save a level checkpoint
+          (
+            incoming().savedRun != null
+            && incoming().savedRun.savedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['savedRun', 'updatedAt'])
+          )
+          ||
+          // Action 4: Clear a saved level checkpoint
+          (
+            incoming().savedRun == null
+            && incoming().diff(existing()).affectedKeys().hasOnly(['savedRun', 'updatedAt'])
+          )
+          ||
+          // Action 5: Select playable character (eligible once Level 5 is cleared, i.e. highestLevel >= 6)
+          (
+            'selectedCharacter' in incoming()
+            && (
+              incoming().selectedCharacter == 'eggplant'
+              || existing().highestLevel >= 6
+              || ('charactersUnlocked' in existing() && existing().charactersUnlocked == true)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['selectedCharacter', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // --- Shared Non-PII Leaderboard ---
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && existing().topScore >= 0;
+      allow list: if isSignedIn() && existing().topScore >= 0;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && isInitialStats(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidLeaderboardEntry(incoming(), userId)
+        && userImmutableUnchanged()
+        && (
+          // Action 1: Sync updated gamertag
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          ||
+          // Action 2: Sync updated career stats
+          (
+            statsAreMonotonic()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'topScore',
+              'highestLevel',
+              'totalButterFinishes',
+              'gamesPlayed',
+              'updatedAt'
+            ])
+          )
+        )
+        && existsAfter(/databases/$(database)/documents/users/$(userId));
+
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // --- Regolith: shared gamertag identity ---
+    match /profiles/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidRegolithProfile(incoming())
+        && incoming().updatedAt == request.time
+        && regolithGamertagMatchesAfter(userId, incoming().gamertagLower);
+
+      allow update, delete: if false;
+    }
+
+    match /gamertags/{gamertagLower} {
+      allow get: if isSignedIn() && isValidRegolithGamertagId(gamertagLower);
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && isValidRegolithGamertagId(gamertagLower)
+        && isValidRegolithGamertagClaim(incoming(), request.auth.uid)
+        && regolithProfileMatchesAfter(request.auth.uid, gamertagLower);
+
+      allow update, delete: if false;
+    }
+
+    // --- Regolith: owner-only versioned cloud saves ---
+    match /regolith_saves/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+
+      allow create, update: if isOwner(userId)
+        && isValidRegolithSave(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+  }
+}

@@ -61,6 +61,26 @@
     font-weight: 600;
 }
 
+.cloud-conflict-card {
+    max-width: 580px;
+}
+
+.cloud-conflict-details {
+    margin: 0;
+    padding: 12px;
+    border: 1px solid rgba(34, 211, 238, 0.28);
+    background: rgba(15, 23, 42, 0.72);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.7;
+    white-space: pre-line;
+}
+
+.cloud-conflict-actions {
+    justify-content: flex-end;
+}
+
 /* Floating Structure Inspector / Repair / Perimeter Expansion Card */
 .struct-inspect-card {
     position: fixed;

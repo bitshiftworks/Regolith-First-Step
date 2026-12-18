@@ -1,8 +1,25 @@
+import {execSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+
+const pkg: {version: string} = JSON.parse(readFileSync('./package.json', 'utf-8'));
+
+function getBuildSha(): string {
+  const vercelSha = process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7);
+  if (vercelSha) {
+    return vercelSha;
+  }
+
+  try {
+    return execSync('git rev-parse --short HEAD', {encoding: 'utf-8'}).trim();
+  } catch {
+    return 'local';
+  }
+}
 
 export default defineConfig(() => {
   return {
@@ -28,6 +45,10 @@ export default defineConfig(() => {
         },
       },
     ],
+    define: {
+      __APP_VERSION__: JSON.stringify(pkg.version),
+      __BUILD_SHA__: JSON.stringify(getBuildSha()),
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

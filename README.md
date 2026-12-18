@@ -36,13 +36,14 @@ Expand from a **20×20** landing sector into a **30×30** lunar outpost:
 
 * **Rendering:** Zero-dependency HTML5 Canvas 2D engine with offscreen pre-rendered regolith terrain caching, sun-aligned directional vacuum shadows, radial frost/radiation overlays, and viewport culling.
 * **Audio:** Procedural Web Audio API synthesizer (`AudioFX`) for EVA footsteps, welding sparks, radar pings, alarms, and thruster cues.
-* **Persistence:** Automatic and manual `localStorage` state snapshots (`ActiveSave`) plus cross-run statistics and awards (`MissionArchive`).
+* **Persistence:** Automatic and manual `localStorage` state snapshots (`ActiveSave`) plus cross-run statistics and awards (`MissionArchive`). Optional Firebase Auth and cloud backup never block guest or offline play.
 * **Tooling:** Vite ES module dev server and production bundler, supporting desktop mouse/keyboard controls and responsive touch input.
 
 ```text
 ├── index.html              # HUD, modals, and phase viewport containers
 ├── styles.css              # Tactical telemetry styling and alert animations
 └── src/
+    ├── firebase.js         # Lazy shared Firebase Auth and default Firestore setup
     ├── audio/
     │   └── audio.js        # Procedural Web Audio synthesizer (AudioFX)
     ├── data/
@@ -54,12 +55,34 @@ Expand from a **20×20** landing sector into a **30×30** lunar outpost:
     ├── sim/
     │   ├── state.js        # Central reactive GameState store
     │   ├── save.js         # Active run serialization & F5 reload recovery
-    │   └── archive.js      # Persistent mission history & milestone awards
+    │   ├── archive.js      # Persistent mission history & milestone awards
+    │   ├── identity.js     # Optional Google sign-in & shared gamertag profile
+    │   └── cloudSave.js    # Owner-scoped, versioned cloud save sync
     └── ui/
         └── ui.js           # HUD bindings, build bar, inspectors, and modals
 ```
 
 ---
+
+### Optional Firebase account and cloud saves
+
+Local saves remain primary, so the game starts and continues working without Firebase configuration or sign-in. To enable Google sign-in and cloud backup, provide the shared Firebase web-app config as Vite variables in local development and the Vercel project:
+
+```text
+VITE_FIREBASE_API_KEY
+VITE_FIREBASE_AUTH_DOMAIN
+VITE_FIREBASE_PROJECT_ID
+VITE_FIREBASE_STORAGE_BUCKET
+VITE_FIREBASE_MESSAGING_SENDER_ID
+VITE_FIREBASE_APP_ID
+VITE_FIREBASE_MEASUREMENT_ID
+```
+
+`VITE_FIREBASE_MEASUREMENT_ID` is optional for Auth and Firestore. Firestore initialization uses the `(default)` database. Cloud saves are written only after explicit saves, selected milestones/launches, or an eligible change has remained idle for a 120-second debounce; the 20-second local autosave never writes to Firestore. If this device and the cloud both contain a save, the game asks which copy to keep.
+
+Enable the Google provider in Firebase Authentication and add the production Vercel domain to Firebase's authorized domains. Sign-in uses a popup; it does not silently switch to redirect authentication.
+
+The root `firestore.rules` retains the shared *Butter Me Up* rules and adds owner-scoped Regolith profiles, atomic gamertag claims, and version-1 saves. It intentionally does not grant access to `regolith_leaderboard`.
 
 ## Local Development
 

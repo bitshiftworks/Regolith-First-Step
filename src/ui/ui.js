@@ -19,6 +19,13 @@ import { AudioFX } from '../audio/audio.js';
 import { MissionArchive } from '../sim/archive.js';
 import { GameState } from '../sim/state.js';
 import { ActiveSave } from '../sim/save.js';
+import {
+    ensureStudioProfile,
+    signInWithGoogle,
+    signOutCurrentUser,
+    watchAuthState,
+} from '../sim/identity.js';
+import { CloudSave } from '../sim/cloudSave.js';
 import { OrbitRenderer } from '../render/globe.js';
 import { PrologueEngine } from '../phases/prologue.js';
 import { HunkerDownEngine } from '../phases/hunker.js';
@@ -49,6 +56,14 @@ export const UIController = (function createUIController() {
     const elFoodUnit = document.getElementById('hud-food-unit');
     const elFoodBar = document.getElementById('hud-food-bar');
     const elAudioBtn = document.getElementById('btn-audio-toggle');
+    const elCloudAccountStatus = document.getElementById('cloud-account-status');
+    const elBtnGoogleSignIn = document.getElementById('btn-google-sign-in');
+    const elBtnGoogleSignOut = document.getElementById('btn-google-sign-out');
+    const elCloudConflictOverlay = document.getElementById('cloud-conflict-overlay');
+    const elCloudConflictDetails = document.getElementById('cloud-conflict-details');
+    const elBtnCloudKeepLocal = document.getElementById('btn-cloud-keep-local');
+    const elBtnCloudRestore = document.getElementById('btn-cloud-restore');
+    const elBtnCloudCancel = document.getElementById('btn-cloud-cancel');
     const elBtnHudSave = document.getElementById('btn-hud-save');
     const elBtnHudLoad = document.getElementById('btn-hud-load');
     const elBtnHudAbort = document.getElementById('btn-hud-abort');
@@ -4903,6 +4918,206 @@ export const UIController = (function createUIController() {
         });
     }
 
+    let cloudAccountInitialized = false;
+    let handledCloudUid = null;
+
+    function setCloudAccountStatus(message, isError = false) {
+        if (!elCloudAccountStatus) return;
+        elCloudAccountStatus.textContent = message;
+        elCloudAccountStatus.dataset.state = isError ? 'error' : 'normal';
+    }
+
+    function getSaveDescription(save, cloudSave = null) {
+        const phase = (PHASE_META[save.phase] && PHASE_META[save.phase].short) || save.phase;
+        const tier = save.builder ? ` · TIER ${Number(save.builder.activeTier) || 1}` : '';
+        const timestamp = cloudSave
+            ? cloudSave.updatedAt && typeof cloudSave.updatedAt.toDate === 'function'
+                ? cloudSave.updatedAt.toDate().toLocaleString()
+                : 'Timestamp unavailable'
+            : save.savedAtISO
+                ? new Date(save.savedAtISO).toLocaleString()
+                : 'Timestamp unavailable';
+        return `${phase}${tier} · ${timestamp}`;
+    }
+
+    function chooseCloudConflict(localSave, cloudSave) {
+        if (
+            !elCloudConflictOverlay ||
+            !elCloudConflictDetails ||
+            !elBtnCloudKeepLocal ||
+            !elBtnCloudRestore ||
+            !elBtnCloudCancel
+        ) {
+            return Promise.resolve('cancel');
+        }
+
+        elCloudConflictDetails.textContent =
+            `THIS DEVICE: ${getSaveDescription(localSave)}\n` +
+            `CLOUD: ${getSaveDescription(JSON.parse(cloudSave.payload), cloudSave)}`;
+        elCloudConflictOverlay.classList.remove('is-hidden');
+        elCloudConflictOverlay.classList.add('is-visible');
+
+        return new Promise((resolve) => {
+            const finish = (choice) => {
+                elCloudConflictOverlay.classList.add('is-hidden');
+                elCloudConflictOverlay.classList.remove('is-visible');
+                elBtnCloudKeepLocal.removeEventListener('click', keepLocal);
+                elBtnCloudRestore.removeEventListener('click', restoreCloud);
+                elBtnCloudCancel.removeEventListener('click', cancel);
+                elCloudConflictOverlay.removeEventListener('click', onBackdrop);
+                window.removeEventListener('keydown', onKeyDown);
+                resolve(choice);
+            };
+            const keepLocal = () => finish('local');
+            const restoreCloud = () => finish('cloud');
+            const cancel = () => finish('cancel');
+            const onBackdrop = (event) => {
+                if (event.target === elCloudConflictOverlay) cancel();
+            };
+            const onKeyDown = (event) => {
+                if (event.key === 'Escape') cancel();
+            };
+
+            elBtnCloudKeepLocal.addEventListener('click', keepLocal);
+            elBtnCloudRestore.addEventListener('click', restoreCloud);
+            elBtnCloudCancel.addEventListener('click', cancel);
+            elCloudConflictOverlay.addEventListener('click', onBackdrop);
+            window.addEventListener('keydown', onKeyDown);
+            elBtnCloudKeepLocal.focus();
+        });
+    }
+
+    async function handleCloudUser(user) {
+        CloudSave.setCurrentUser(user);
+        if (!user) {
+            handledCloudUid = null;
+            if (elBtnGoogleSignIn) elBtnGoogleSignIn.classList.remove('is-hidden');
+            if (elBtnGoogleSignOut) elBtnGoogleSignOut.classList.add('is-hidden');
+            setCloudAccountStatus('GUEST · SAVING LOCALLY');
+            return;
+        }
+
+        if (elBtnGoogleSignIn) elBtnGoogleSignIn.classList.add('is-hidden');
+        if (elBtnGoogleSignOut) elBtnGoogleSignOut.classList.remove('is-hidden');
+        if (handledCloudUid === user.uid) return;
+        handledCloudUid = user.uid;
+
+        try {
+            setCloudAccountStatus('SIGNED IN · CHECKING STUDIO PROFILE');
+            const profile = await ensureStudioProfile(user, (_currentUser, warning = '') =>
+                window.prompt(
+                    `${warning ? `${warning}\n\n` : ''}Create your shared studio gamertag (3-24 letters, numbers, spaces, dots, underscores, or hyphens).`
+                )
+            );
+            if (!profile) {
+                setCloudAccountStatus('SIGNED IN · PROFILE SETUP NOT COMPLETED');
+                return;
+            }
+
+            setCloudAccountStatus(`SIGNED IN AS ${profile.gamertag || user.displayName || user.uid}`);
+            const cloudSave = await CloudSave.readCloudSave(user.uid);
+            const localSave = ActiveSave.load();
+
+            if (cloudSave && localSave) {
+                const choice = await chooseCloudConflict(localSave, cloudSave);
+                if (choice === 'local') {
+                    await CloudSave.uploadLocalSave(user.uid);
+                } else if (choice === 'cloud') {
+                    CloudSave.restoreCloudSave(cloudSave);
+                } else {
+                    setCloudAccountStatus('LOCAL SAVE KEPT · CLOUD CONFLICT DEFERRED');
+                }
+            } else if (cloudSave) {
+                if (window.confirm('A cloud colony is available. Restore it to this device?')) {
+                    CloudSave.restoreCloudSave(cloudSave);
+                } else {
+                    setCloudAccountStatus('CLOUD COLONY AVAILABLE · LOCAL PLAY UNCHANGED');
+                }
+            } else if (localSave) {
+                if (window.confirm('Upload this device’s local colony to your cloud saves?')) {
+                    await CloudSave.uploadLocalSave(user.uid);
+                } else {
+                    setCloudAccountStatus('LOCAL SAVE KEPT · CLOUD UPLOAD DEFERRED');
+                }
+            } else {
+                setCloudAccountStatus(`SIGNED IN AS ${profile.gamertag || user.uid} · NO SAVES YET`);
+            }
+            CloudSave.setReady(user.uid);
+        } catch (error) {
+            setCloudAccountStatus(
+                `CLOUD ERROR: ${error.message || String(error)}`,
+                true
+            );
+        }
+    }
+
+    function initCloudAccount() {
+        if (cloudAccountInitialized) return;
+        cloudAccountInitialized = true;
+        CloudSave.setStatusHandler(setCloudAccountStatus);
+
+        if (elBtnGoogleSignIn) {
+            elBtnGoogleSignIn.addEventListener('click', async () => {
+                elBtnGoogleSignIn.disabled = true;
+                setCloudAccountStatus('OPENING GOOGLE SIGN-IN');
+                try {
+                    await signInWithGoogle();
+                } catch (error) {
+                    const message =
+                        error.code === 'auth/popup-blocked'
+                            ? 'Popup blocked. Allow popups for this site and try again.'
+                            : error.code === 'auth/popup-closed-by-user'
+                                ? 'Google sign-in cancelled.'
+                                : `Google sign-in failed: ${error.message || String(error)}`;
+                    setCloudAccountStatus(message, error.code !== 'auth/popup-closed-by-user');
+                } finally {
+                    elBtnGoogleSignIn.disabled = false;
+                }
+            });
+        }
+
+        if (elBtnGoogleSignOut) {
+            elBtnGoogleSignOut.addEventListener('click', async () => {
+                elBtnGoogleSignOut.disabled = true;
+                try {
+                    await signOutCurrentUser();
+                } catch (error) {
+                    setCloudAccountStatus(
+                        `Sign-out failed: ${error.message || String(error)}`,
+                        true
+                    );
+                } finally {
+                    elBtnGoogleSignOut.disabled = false;
+                }
+            });
+        }
+
+        try {
+            void watchAuthState(
+                (user) => {
+                    void handleCloudUser(user);
+                },
+                (error) => {
+                    CloudSave.setCurrentUser(null);
+                    setCloudAccountStatus(
+                        `Authentication state failed: ${error.message || String(error)}`,
+                        true
+                    );
+                }
+            ).catch((error) => {
+                setCloudAccountStatus(
+                    `CLOUD SIGN-IN UNAVAILABLE: ${error.message || String(error)}`,
+                    true
+                );
+            });
+        } catch (error) {
+            setCloudAccountStatus(
+                `CLOUD SIGN-IN UNAVAILABLE: ${error.message || String(error)}`,
+                true
+            );
+        }
+    }
+
     // Initial UI sync
     initSaveSlotsModal();
     renderHudPipeline();
@@ -4911,5 +5126,5 @@ export const UIController = (function createUIController() {
     syncOrbitButtons();
     syncPhaseVisibility();
 
-    return { updateLiveReadouts };
+    return { updateLiveReadouts, initCloudAccount };
 })();

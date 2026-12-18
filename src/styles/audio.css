@@ -1,0 +1,110 @@
+.audio-controls {
+  position: fixed;
+  top: calc(var(--hud-height) + 10px);
+  right: 14px;
+  z-index: 270;
+  font-family: var(--font-mono);
+  pointer-events: auto;
+}
+
+.audio-controls__trigger {
+  width: 36px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 4px;
+  background: rgba(10, 14, 22, 0.94);
+  color: #bae6fd;
+  font-size: 17px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.audio-controls__trigger:hover,
+.audio-controls__trigger[aria-expanded="true"] {
+  border-color: #38bdf8;
+  background: rgba(14, 116, 144, 0.4);
+}
+
+.audio-controls__trigger.is-muted {
+  color: var(--text-muted);
+}
+
+.audio-controls__panel {
+  position: absolute;
+  top: calc(100% + 7px);
+  right: 0;
+  width: 244px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  border-radius: 5px;
+  background: rgba(10, 14, 22, 0.97);
+  color: var(--text-primary);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(10px);
+}
+
+.audio-controls__panel[hidden] {
+  display: none;
+}
+
+.audio-controls__heading,
+.audio-controls__track,
+.audio-controls__slider > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.audio-controls__heading {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.audio-controls__mute,
+.audio-controls__track select {
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+  background: rgba(15, 23, 42, 0.9);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 10px;
+}
+
+.audio-controls__track,
+.audio-controls__slider {
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+
+.audio-controls__track select {
+  width: 138px;
+}
+
+.audio-controls__slider > span {
+  margin-bottom: 5px;
+}
+
+.audio-controls__slider output {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.audio-controls__slider input {
+  width: 100%;
+  accent-color: var(--accent-cyan);
+}
+
+@media (max-width: 700px) {
+  .audio-controls {
+    top: calc(var(--hud-height) + 6px);
+    right: 8px;
+  }
+}

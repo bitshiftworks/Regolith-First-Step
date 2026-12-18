@@ -1,21 +1,14 @@
+import { AudioManager } from './audioManager.js';
+
 /* ===================================================================
 2. SYNTHESIZED MISSION-CONTROL AUDIO (WEB AUDIO API)
 =================================================================== */
 export const AudioFX = (function createAudioModule() {
-    let ctx = null;
     let enabled = true;
 
     function ensureContext() {
         if (!enabled) return null;
-        if (!ctx) {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return null;
-            ctx = new AudioCtx();
-        }
-        if (ctx.state === 'suspended') {
-            ctx.resume().catch(() => { });
-        }
-        return ctx;
+        return AudioManager.getContext();
     }
 
     function playTone(freq, duration, type, volume, endFreq) {
@@ -37,7 +30,7 @@ export const AudioFX = (function createAudioModule() {
         gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
         osc.connect(gain);
-        gain.connect(audio.destination);
+        gain.connect(AudioManager.getSfxBus());
 
         osc.start(now);
         osc.stop(now + duration + 0.02);
@@ -107,7 +100,7 @@ export const AudioFX = (function createAudioModule() {
 
             osc.connect(lowpass);
             lowpass.connect(oscGain);
-            oscGain.connect(audio.destination);
+            oscGain.connect(AudioManager.getSfxBus());
             osc.start(now);
             osc.stop(now + dur + 0.04);
 
@@ -133,7 +126,7 @@ export const AudioFX = (function createAudioModule() {
 
             noise.connect(bandpass);
             bandpass.connect(noiseGain);
-            noiseGain.connect(audio.destination);
+            noiseGain.connect(AudioManager.getSfxBus());
             noise.start(now);
             noise.stop(now + (soft ? 0.38 : 0.6));
         },

@@ -21,6 +21,7 @@ export const ActiveSave = (function createActiveSave() {
     resetAutoSaveTimer: null,
     onBeforePhaseResume: null,
     onAfterPhaseResume: null,
+    onLocalSave: null,
   };
 
   function cloneJSON(obj) {
@@ -539,16 +540,25 @@ export const ActiveSave = (function createActiveSave() {
     if (!canSaveCurrentRun()) return false;
     try {
       const payload = serialize();
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      const saveReason = reason || 'manual';
+      const serializedPayload = JSON.stringify(payload);
+      window.localStorage.setItem(STORAGE_KEY, serializedPayload);
       lastSavedAtMs = performance.now();
       if (handlers.resetAutoSaveTimer) handlers.resetAutoSaveTimer();
       const site = GameState.committedSite || LANDING_ZONES[0];
       const phaseLabel =
         (PHASE_META[payload.phase] && PHASE_META[payload.phase].short) || payload.phase;
       console.info(
-        `[REGOLITH SAVE:${reason || 'manual'}] Stored ${site.code} (${phaseLabel}, MET ${formatSaveMet(payload.metSeconds)}) -> localStorage["${STORAGE_KEY}"]`
+        `[REGOLITH SAVE:${saveReason}] Stored ${site.code} (${phaseLabel}, MET ${formatSaveMet(payload.metSeconds)}) -> localStorage["${STORAGE_KEY}"]`
       );
-      GameState.emit('SAVE_UPDATED', { action: 'save', reason: reason || 'manual' });
+      GameState.emit('SAVE_UPDATED', { action: 'save', reason: saveReason });
+      if (handlers.onLocalSave) {
+        try {
+          handlers.onLocalSave({ reason: saveReason, serializedPayload });
+        } catch (err) {
+          console.error('[REGOLITH CLOUD] Failed to queue cloud save:', err);
+        }
+      }
       return true;
     } catch (err) {
       console.warn('[REGOLITH SAVE] Failed to write localStorage:', err);
