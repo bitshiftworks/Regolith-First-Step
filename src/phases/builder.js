@@ -10,6 +10,13 @@ import {
 } from '../data/config.js';
 import { HAZARD_TUNING, randomHazardInterval } from '../data/hazardTuning.js';
 import { ROVER_TUNING, normalizeDockedRoverState } from '../data/roverTuning.js';
+import { createRegolithTerrainGL } from '../render/regolithTerrainGL.js';
+import {
+    REGOLITH_LIGHT_MODES,
+    getSunDirection,
+    getSunAmbient,
+    getSunShadowVector,
+} from '../render/regolithSun.js';
 
 import { getUnlockedMemos } from '../data/memos.js';
 
@@ -115,6 +122,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     let terrainCanvas = null;
     let terrainKey = '';
+    let regolithGL = null;
+    let regolithGLAttempted = false;
+    let regolithGLBakedSignature = '';
+    let lightingMode = REGOLITH_LIGHT_MODES.SWEEPING;
     let fogPattern = null;
     let nextStructId = 1;
     let roverPathLayouts = new WeakMap();
@@ -423,6 +434,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         viewDpr = dpr;
         buildTerrainCache();
         ensureFogPattern();
+        ensureRegolithBaked(ensureRegolithGL());
     }
 
     function ensureFogPattern() {
@@ -458,6 +470,186 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 baseTint: '#2a2926',
             }
         );
+    }
+
+    function loadLightingMode() {
+        try {
+            const stored = window.localStorage?.getItem('regolith-p8b-lighting-mode');
+            if (stored === REGOLITH_LIGHT_MODES.FIXED || stored === REGOLITH_LIGHT_MODES.FLAT) {
+                lightingMode = stored;
+            } else {
+                lightingMode = REGOLITH_LIGHT_MODES.SWEEPING;
+            }
+        } catch {
+            lightingMode = REGOLITH_LIGHT_MODES.SWEEPING;
+        }
+    }
+
+    loadLightingMode();
+
+    function getLightingMode() {
+        return lightingMode;
+    }
+
+    function setLightingMode(mode) {
+        if (
+            mode !== REGOLITH_LIGHT_MODES.SWEEPING &&
+            mode !== REGOLITH_LIGHT_MODES.FIXED &&
+            mode !== REGOLITH_LIGHT_MODES.FLAT
+        ) {
+            return lightingMode;
+        }
+        lightingMode = mode;
+        try {
+            window.localStorage?.setItem('regolith-p8b-lighting-mode', lightingMode);
+        } catch {
+            // Visual preference storage is optional.
+        }
+        return lightingMode;
+    }
+
+    function cycleLightingMode() {
+        const next = lightingMode === REGOLITH_LIGHT_MODES.SWEEPING
+            ? REGOLITH_LIGHT_MODES.FIXED
+            : lightingMode === REGOLITH_LIGHT_MODES.FIXED
+                ? REGOLITH_LIGHT_MODES.FLAT
+                : REGOLITH_LIGHT_MODES.SWEEPING;
+        return setLightingMode(next);
+    }
+
+    function ensureRegolithGL() {
+        if (!regolithGLAttempted) {
+            regolithGLAttempted = true;
+            regolithGL = createRegolithTerrainGL();
+        }
+        return regolithGL;
+    }
+
+    function getLightingSite() {
+        const b = GameState.builder;
+        const siteId =
+            b.siteId ||
+            (GameState.committedSite && GameState.committedSite.id) ||
+            'south-pole-rim';
+        const zone = LANDING_ZONES.find((zoneEntry) => zoneEntry.id === siteId) || LANDING_ZONES[0];
+        return zone;
+    }
+
+    function collectLocalLights(worldLeft, worldRight, worldTop, worldBottom) {
+        const b = GameState.builder;
+        const lights = [];
+        const hub = getLanderCenter();
+        lights.push({
+            x: hub.x,
+            y: hub.y,
+            z: 22,
+            dx: 0,
+            dy: 0,
+            dz: 0,
+            r: 0.72,
+            g: 0.36,
+            b: 0.14,
+            radius: 210,
+        });
+
+        const candidates = [];
+        function addLight(x, y, color, radius) {
+            if (x + radius < worldLeft || x - radius > worldRight ||
+                y + radius < worldTop || y - radius > worldBottom) return;
+            candidates.push({ x, y, z: 24, ...color, radius });
+        }
+        const amber = { r: 0.72, g: 0.34, b: 0.12 };
+        const cyan = { r: 0.08, g: 0.34, b: 0.42 };
+        for (const pod of b.supplyPods || []) {
+            if (pod.status === 'IN_TRANSIT_CARGO' || pod.status === 'COLLECTED') continue;
+            const pos = tileCenter(pod.col, pod.row);
+            addLight(pos.x, pos.y, amber, 145);
+        }
+        for (const structure of b.structures || []) {
+            if (structure.id === 'lm-pod' && b.resupply?.state === 'IN_TRANSIT') {
+                const pos = tileCenter(structure.col, structure.row);
+                addLight(pos.x, pos.y, amber, 145);
+            } else if (['landing_beacon', 'comms_relay', 'scrubber', 'sinterer'].includes(structure.type) &&
+                !structure.surgeDamaged && !structure.understaffed && !structure.lowVoltage) {
+                const { w, h } = getFootprintSize(structure, BUILD_CATALOG);
+                const pos = getFootprintCenterPx(structure.col, structure.row, w, h, TILE_SIZE);
+                addLight(pos.x, pos.y, structure.type === 'landing_beacon' ? amber : cyan, 130);
+            }
+        }
+        for (const anomaly of b.anomalies || []) {
+            if (anomaly.type === 'ice' && anomaly.discovered) {
+                addLight(anomaly.vx * TILE_SIZE, anomaly.vy * TILE_SIZE, cyan, 110);
+            }
+        }
+
+        const rovers = [];
+        if (b.surveyBot && b.surveyBot.state !== 'FAULT') rovers.push(b.surveyBot);
+        if (Array.isArray(b.cargoRovers) && b.cargoRovers.length) rovers.push(...b.cargoRovers);
+        else if (b.cargoRover?.unlocked) rovers.push(b.cargoRover);
+        rovers
+            .filter((rover) => rover.state !== 'FAULT' && Number.isFinite(rover.x) && Number.isFinite(rover.y))
+            .forEach((rover) => {
+                if (rover.x + 118 < worldLeft || rover.x - 118 > worldRight ||
+                    rover.y + 118 < worldTop || rover.y - 118 > worldBottom) return;
+                candidates.push({
+                    x: rover.x,
+                    y: rover.y,
+                    z: 12,
+                    dx: Math.cos(rover.facing || 0),
+                    dy: Math.sin(rover.facing || 0),
+                    dz: 0.18,
+                    r: 0.72,
+                    g: 0.88,
+                    b: 1.0,
+                    radius: 118,
+                });
+            });
+        const centerX = (worldLeft + worldRight) / 2;
+        const centerY = (worldTop + worldBottom) / 2;
+        candidates.sort((a, c) => Math.hypot(a.x - centerX, a.y - centerY)
+            - Math.hypot(c.x - centerX, c.y - centerY));
+        return lights.concat(candidates.slice(0, 7));
+    }
+
+    function ensureRegolithBaked(gl) {
+        if (!gl) return false;
+        const b = GameState.builder;
+        if (!b.initialized) return false;
+        const siteId =
+            b.siteId ||
+            (GameState.committedSite && GameState.committedSite.id) ||
+            'south-pole-rim';
+        const craterSig = (Array.isArray(b.craters) ? b.craters : [])
+            .map((crater) => `${crater.id || ''}:${crater.cx}:${crater.cy}:${crater.radius}:${crater.graded ? 1 : 0}`)
+            .join('|');
+        const roadSig = (Array.isArray(b.roads) ? b.roads : []).join('|');
+        const pads = (Array.isArray(b.structures) ? b.structures : [])
+            .filter((structure) => structure.type === 'landing_pad')
+            .map((structure) => {
+                const size = getFootprintSize(structure, BUILD_CATALOG);
+                return { col: structure.col, row: structure.row, w: size.w, h: size.h };
+            });
+        const padSig = pads.map((pad) => `${pad.col}:${pad.row}:${pad.w}:${pad.h}`).join('|');
+        const bounds = getActiveBounds(b.activeTier || 1);
+        const signature = `${siteId}:${b.cols}:${b.rows}:${bounds.size}:${craterSig}:${roadSig}:${padSig}`;
+        if (signature === regolithGLBakedSignature) return gl.isReady?.() !== false;
+
+        const worldWidth = b.cols * TILE_SIZE + TERRAIN_PAD * 2;
+        const worldHeight = b.rows * TILE_SIZE + TERRAIN_PAD * 2;
+        const ok = gl.bake({
+            siteId,
+            worldWidth,
+            worldHeight,
+            padX: TERRAIN_PAD,
+            padY: TERRAIN_PAD,
+            tileSize: TILE_SIZE,
+            bounds,
+            craters: Array.isArray(b.craters) ? b.craters : [],
+            roads: Array.isArray(b.roads) ? b.roads : [],
+            pads,
+        });
+        if (ok) regolithGLBakedSignature = signature;
+        return ok;
     }
 
     function buildTerrainCache() {
@@ -7638,12 +7830,13 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     /* --- PROCEDURAL ANOMALY, ROVER & STRUCTURE RENDERERS --- */
     function getShadowOffset(dist) {
-        const sun = getSiteTheme().sunVec || { x: 0.72, y: 0.45 };
-        return {
-            x: sun.x * dist,
-            y: sun.y * dist,
-            angle: Math.atan2(sun.y, sun.x),
-        };
+        const b = GameState.builder;
+        return getSunShadowVector({
+            site: getLightingSite(),
+            solarHours: b.solarHours,
+            mode: lightingMode,
+            distance: dist,
+        });
     }
 
     function drawAnomaly(ctx, anom, timeSec) {
@@ -9226,12 +9419,12 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         ctx.setLineDash([]);
 
         // Sun-aligned vacuum shadow + contact AO
-        ctx.fillStyle = 'rgba(4, 4, 5, 0.66)';
+        ctx.fillStyle = 'rgba(4, 4, 5, 0.46)';
         ctx.beginPath();
         ctx.ellipse(sh.x, sh.y, r * 1.24, r * 0.96, sh.angle, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = 'rgba(4, 4, 5, 0.55)';
+        ctx.fillStyle = 'rgba(4, 4, 5, 0.45)';
         ctx.beginPath();
         ctx.arc(0, 0, r * 1.06, 0, Math.PI * 2);
         ctx.fill();
@@ -10475,6 +10668,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const hub = getLanderCenter();
         const camX = hub.x + b.camera.panX;
         const camY = hub.y + b.camera.panY;
+        const shakeMagnitude = b.shakeTime > 0 ? (b.shakeTime / 0.34) * 5.5 : 0;
+        const shakeX = shakeMagnitude ? (Math.random() - 0.5) * shakeMagnitude * 2 : 0;
+        const shakeY = shakeMagnitude ? (Math.random() - 0.5) * shakeMagnitude * 2 : 0;
+        let glGroundDrawn = false;
 
         // Compute visible tile bounds for fast 60fps culling on grid
         const worldLeft = camX - vc.x / scale;
@@ -10486,18 +10683,78 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const minR = Math.max(0, Math.floor(worldTop / TILE_SIZE) - 1);
         const maxR = Math.min(b.rows - 1, Math.ceil(worldBottom / TILE_SIZE) + 1);
 
+        if (lightingMode !== REGOLITH_LIGHT_MODES.FLAT) {
+            const gl = ensureRegolithGL();
+            if (ensureRegolithBaked(gl)) {
+                const site = getLightingSite();
+                glGroundDrawn = gl.draw(ctx, {
+                    width,
+                    height,
+                    dpr,
+                    viewCenterX: vc.x + shakeX * scale,
+                    viewCenterY: vc.y + shakeY * scale,
+                    scale,
+                    cameraX: camX,
+                    cameraY: camY,
+                    worldPadX: TERRAIN_PAD,
+                    worldPadY: TERRAIN_PAD,
+                    worldWidth: b.cols * TILE_SIZE + TERRAIN_PAD * 2,
+                    worldHeight: b.rows * TILE_SIZE + TERRAIN_PAD * 2,
+                    sun: getSunDirection({
+                        site,
+                        solarHours: b.solarHours,
+                        mode: lightingMode,
+                    }),
+                    ambient: getSunAmbient({
+                        site,
+                        solarHours: b.solarHours,
+                        mode: lightingMode,
+                    }),
+                    lights: collectLocalLights(worldLeft, worldRight, worldTop, worldBottom),
+                }) === true;
+            }
+        }
+
         ctx.save();
         ctx.translate(vc.x, vc.y);
         ctx.scale(scale, scale);
         ctx.translate(-camX, -camY);
 
-        if (b.shakeTime > 0) {
-            const mag = (b.shakeTime / 0.34) * 5.5;
-            ctx.translate((Math.random() - 0.5) * mag * 2, (Math.random() - 0.5) * mag * 2);
-        }
+        if (shakeMagnitude) ctx.translate(shakeX, shakeY);
 
-        // 1. Pre-rendered world-space lunar terrain (moves naturally on pan/zoom)
-        ctx.drawImage(terrainCanvas, -TERRAIN_PAD, -TERRAIN_PAD);
+        // 1. WebGL ground underlay or existing Canvas 2D terrain fallback
+        if (!glGroundDrawn) {
+            ctx.drawImage(terrainCanvas, -TERRAIN_PAD, -TERRAIN_PAD);
+        } else {
+            ctx.save();
+            for (const crater of b.craters || []) {
+                if (crater.graded) continue;
+                const x = crater.cx * TILE_SIZE;
+                const y = crater.cy * TILE_SIZE;
+                const rim = (crater.radius + (crater.rimBuffer ?? 0.65)) * TILE_SIZE;
+                ctx.strokeStyle = 'rgba(245, 158, 11, 0.2)';
+                ctx.lineWidth = 1.1;
+                ctx.setLineDash([6, 6]);
+                ctx.beginPath();
+                ctx.arc(x, y, rim, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                if (crater.name) {
+                    ctx.font = crater.isPrimary
+                        ? '600 10px "IBM Plex Mono", monospace'
+                        : '500 9px "IBM Plex Mono", monospace';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillStyle = crater.isPrimary
+                        ? 'rgba(226, 232, 240, 0.72)'
+                        : 'rgba(148, 198, 214, 0.52)';
+                    ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+                    ctx.shadowBlur = 4;
+                    ctx.fillText(crater.name.toUpperCase(), x, y);
+                }
+            }
+            ctx.restore();
+        }
 
         // 2. Tactical grid overlay
         const totalW = TILE_SIZE * b.cols;
@@ -10611,6 +10868,18 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             ctx.save();
             if (s.surgeDamaged || s.understaffed || s.lowVoltage) ctx.globalAlpha = 0.62;
             drawStructureForFootprint(ctx, s.type, pos.x, pos.y, fw, fh, timeSec, false);
+            if (['habitat', 'landing_pad', 'lander', 'solar', 'comms_relay'].includes(s.type)) {
+                const shadow = getShadowOffset(1);
+                ctx.save();
+                ctx.globalAlpha = s.type === 'landing_pad' ? 0.10 : 0.16;
+                ctx.strokeStyle = s.type === 'solar' ? 'rgba(56, 189, 248, 0.72)' : 'rgba(224, 231, 238, 0.62)';
+                ctx.lineWidth = 1.2 / Math.max(0.65, scale);
+                ctx.beginPath();
+                ctx.moveTo(pos.x - fw * 18 - shadow.x * 2, pos.y - fh * 18 - shadow.y * 2);
+                ctx.lineTo(pos.x + fw * 18 - shadow.x * 2, pos.y - fh * 18 - shadow.y * 2);
+                ctx.stroke();
+                ctx.restore();
+            }
             ctx.restore();
 
             if (wearable && cond < 85) {
@@ -11593,6 +11862,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         consumePendingMemo,
         getOperationalLandingPad,
         getRepairBotStatusLabel,
+        getLightingMode,
+        setLightingMode,
+        cycleLightingMode,
         hasFastChargeUnlocked,
         getSurveyScanDuration,
         getSurveyRechargeDuration,

@@ -5,6 +5,14 @@ import {
 } from '../data/config.js';
 import { AudioFX } from '../audio/audio.js';
 import { GameState } from '../sim/state.js';
+import { BaseBuilderEngine } from './builder.js';
+import { createRegolithTerrainGL } from '../render/regolithTerrainGL.js';
+import {
+    REGOLITH_LIGHT_MODES,
+    getSunDirection,
+    getSunAmbient,
+    getSunShadowVector,
+} from '../render/regolithSun.js';
 
 /* ===================================================================
          5. PHASE 2 ENGINE: TOP-DOWN LUNAR SURFACE EVA (PROLOGUE)
@@ -14,6 +22,9 @@ export const PrologueEngine = (function createPrologueEngine() {
     const terrainCanvas = document.createElement('canvas');
     const terrainCtx = terrainCanvas.getContext('2d');
     let terrainDirty = true;
+    let regolithGL = null;
+    let regolithGLAttempted = false;
+    let regolithBakeKey = '';
 
     // Seed-cached world-space terrain geometry (persists across resize & feeds spawn checks)
     let cachedTerrainSeed = null;
@@ -130,6 +141,7 @@ export const PrologueEngine = (function createPrologueEngine() {
     function ensureTerrainData(theme) {
         if (cachedTerrainSeed === theme.seed) return;
         cachedTerrainSeed = theme.seed;
+        terrainDirty = true;
         const rand = mulberry32(theme.seed);
 
         // 1. Broad overlapping regolith albedo mottling
@@ -695,6 +707,104 @@ export const PrologueEngine = (function createPrologueEngine() {
         terrainCtx.restore();
 
         terrainDirty = false;
+    }
+
+    function drawRegolithGround(ctx, width, height, dpr, lighting) {
+        if (lighting.mode === REGOLITH_LIGHT_MODES.FLAT) return false;
+        if (!regolithGLAttempted) {
+            regolithGLAttempted = true;
+            regolithGL = createRegolithTerrainGL();
+        }
+        if (!regolithGL) return false;
+
+        const extent = Math.max(
+            2048,
+            Math.ceil(2 * Math.max(view.cx, width - view.cx, view.cy, height - view.cy) / view.scale / 512) * 512
+        );
+        const pad = extent / 2;
+        const key = `${lighting.site.id}:${cachedTerrainSeed}:${extent}`;
+        if (key !== regolithBakeKey) {
+            const craters = cachedCraters.map((crater) => ({
+                cx: crater.x,
+                cy: crater.y,
+                radius: crater.r,
+            }));
+            craters.push({ cx: 0, cy: 0, radius: 122, scour: true });
+            if (!regolithGL.bake({
+                siteId: lighting.site.id,
+                worldWidth: extent,
+                worldHeight: extent,
+                padX: pad,
+                padY: pad,
+                tileSize: 1,
+                craters,
+            })) return false;
+            regolithBakeKey = key;
+        }
+
+        return regolithGL.draw(ctx, {
+            width, height, dpr,
+            viewCenterX: view.cx,
+            viewCenterY: view.cy,
+            cameraX: 0,
+            cameraY: 0,
+            scale: view.scale,
+            worldPadX: pad,
+            worldPadY: pad,
+            worldWidth: extent,
+            worldHeight: extent,
+            sun: getSunDirection(lighting),
+            ambient: getSunAmbient(lighting),
+            lights: [
+                { x: 0, y: 0, z: 24, radius: 155, r: 0.26, g: 0.15, b: 0.07 },
+            ],
+        });
+    }
+
+    function drawRegolithBoulders(ctx, shadow) {
+        const s = view.scale;
+        for (const b of cachedBoulders) {
+            const p = worldToScreen(b.x, b.y);
+            const size = b.size * s;
+            ctx.fillStyle = 'rgba(5, 6, 8, 0.34)';
+            ctx.beginPath();
+            ctx.ellipse(p.x + shadow.x * size * 1.5, p.y + shadow.y * size * 1.5,
+                size * 2, size * 0.8, shadow.angle, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(b.rot);
+            ctx.beginPath();
+            for (let v = 0; v < b.verts.length; v++) {
+                const vert = b.verts[v];
+                const x = Math.cos(vert.angle) * vert.dist * s;
+                const y = Math.sin(vert.angle) * vert.dist * s;
+                if (v === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            }
+            ctx.closePath();
+            const angle = shadow.angle - b.rot;
+            const rock = ctx.createLinearGradient(-Math.cos(angle) * size, -Math.sin(angle) * size,
+                Math.cos(angle) * size, Math.sin(angle) * size);
+            rock.addColorStop(0, '#aaaeb1');
+            rock.addColorStop(0.55, '#70757a');
+            rock.addColorStop(1, '#303338');
+            ctx.fillStyle = rock;
+            ctx.fill();
+            ctx.restore();
+        }
+    }
+
+    function drawExhaustHaze(ctx) {
+        const radius = 115 * view.scale;
+        const haze = ctx.createRadialGradient(view.cx, view.cy, radius * 0.15, view.cx, view.cy, radius);
+        haze.addColorStop(0, 'rgba(180, 164, 140, 0.035)');
+        haze.addColorStop(1, 'rgba(180, 164, 140, 0)');
+        ctx.fillStyle = haze;
+        ctx.beginPath();
+        ctx.arc(view.cx, view.cy, radius, 0, Math.PI * 2);
+        ctx.fill();
     }
 
     /* -----------------------------------------------------------------
@@ -1289,11 +1399,10 @@ export const PrologueEngine = (function createPrologueEngine() {
     /* -----------------------------------------------------------------
        RENDERING: LUNAR LANDER, PRECURSOR ASSETS, ASTRONAUT, PROGRESS BARS
        ----------------------------------------------------------------- */
-    function drawLunarLander(ctx, timeSec) {
+    function drawLunarLander(ctx, timeSec, shadow) {
         const p = worldToScreen(0, 0);
         const s = view.scale;
         const theme = getTheme();
-        const sun = theme.sunVec;
         const isRecharging = GameState.prologue.astronaut.isRecharging;
 
         ctx.save();
@@ -1318,15 +1427,15 @@ export const PrologueEngine = (function createPrologueEngine() {
             ctx.fill();
         }
 
-        // Harsh Directional Lander Vacuum Shadow
-        ctx.fillStyle = `rgba(4, 4, 5, ${theme.shadowAlpha * 0.94})`;
+        // Directional lander shadow
+        ctx.fillStyle = `rgba(4, 4, 5, ${theme.shadowAlpha * 0.58})`;
         ctx.beginPath();
         ctx.ellipse(
-            sun.x * 36 * s,
-            sun.y * 32 * s,
+            shadow.x * 34 * s,
+            shadow.y * 34 * s,
             48 * s,
             33 * s,
-            Math.atan2(sun.y, sun.x),
+            shadow.angle,
             0,
             Math.PI * 2
         );
@@ -1343,6 +1452,12 @@ export const PrologueEngine = (function createPrologueEngine() {
             const a = Math.PI * 0.25 + (i * Math.PI) / 2;
             const padX = Math.cos(a) * 44 * s;
             const padY = Math.sin(a) * 44 * s;
+
+            ctx.fillStyle = 'rgba(4, 4, 5, 0.3)';
+            ctx.beginPath();
+            ctx.ellipse(padX + shadow.x * 3 * s, padY + shadow.y * 3 * s,
+                9 * s, 5 * s, shadow.angle, 0, Math.PI * 2);
+            ctx.fill();
 
             ctx.strokeStyle = '#78746d';
             ctx.lineWidth = 3 * s;
@@ -1422,11 +1537,10 @@ export const PrologueEngine = (function createPrologueEngine() {
         ctx.restore();
     }
 
-    function drawPrecursorObject(ctx, obj, timeSec) {
+    function drawPrecursorObject(ctx, obj, timeSec, shadow) {
         const p = worldToScreen(obj.x, obj.y);
         const s = view.scale;
         const theme = getTheme();
-        const sun = theme.sunVec;
 
         const isHovered = GameState.prologue.hoverObjectId === obj.id;
         const isRepairing = GameState.prologue.activeRepairId === obj.id;
@@ -1451,15 +1565,15 @@ export const PrologueEngine = (function createPrologueEngine() {
             ctx.setLineDash([]);
         }
 
-        // Harsh directional cast shadow
-        ctx.fillStyle = `rgba(4, 4, 5, ${theme.shadowAlpha * 0.92})`;
+        // Directional cast shadow
+        ctx.fillStyle = `rgba(4, 4, 5, ${theme.shadowAlpha * 0.58})`;
         ctx.beginPath();
         ctx.ellipse(
-            sun.x * 16 * s,
-            sun.y * 14 * s,
+            shadow.x * 15 * s,
+            shadow.y * 15 * s,
             24 * s,
             14 * s,
-            Math.atan2(sun.y, sun.x),
+            shadow.angle,
             0,
             Math.PI * 2
         );
@@ -1691,11 +1805,10 @@ export const PrologueEngine = (function createPrologueEngine() {
         ctx.restore();
     }
 
-    function drawSingleDebrisField(ctx, debris, timeSec) {
+    function drawSingleDebrisField(ctx, debris, timeSec, shadow) {
         const p = worldToScreen(debris.x, debris.y);
         const s = view.scale;
         const theme = getTheme();
-        const sun = theme.sunVec;
         const astro = GameState.prologue.astronaut;
 
         const isHovered = GameState.prologue.hoverObjectId === debris.id;
@@ -1724,9 +1837,9 @@ export const PrologueEngine = (function createPrologueEngine() {
         }
 
         // Impact scorch & shadow
-        ctx.fillStyle = `rgba(4, 4, 5, ${theme.shadowAlpha * 0.78})`;
+        ctx.fillStyle = `rgba(4, 4, 5, ${theme.shadowAlpha * 0.52})`;
         ctx.beginPath();
-        ctx.ellipse(sun.x * 10 * s, sun.y * 8 * s, 25 * s, 15 * s, -0.25, 0, Math.PI * 2);
+        ctx.ellipse(shadow.x * 9 * s, shadow.y * 9 * s, 25 * s, 15 * s, shadow.angle, 0, Math.PI * 2);
         ctx.fill();
 
         // Slightly rotated hull shards so each pile looks distinct
@@ -1832,19 +1945,18 @@ export const PrologueEngine = (function createPrologueEngine() {
         ctx.restore();
     }
 
-    function drawDebrisFields(ctx, timeSec) {
+    function drawDebrisFields(ctx, timeSec, shadow) {
         const list = GameState.prologue.debrisFields || [];
         for (let i = 0; i < list.length; i++) {
-            drawSingleDebrisField(ctx, list[i], timeSec);
+            drawSingleDebrisField(ctx, list[i], timeSec, shadow);
         }
     }
 
-    function drawAstronautAndEffects(ctx, timeSec) {
+    function drawAstronautAndEffects(ctx, timeSec, shadow) {
         const p = GameState.prologue;
         const astro = p.astronaut;
         const s = view.scale;
         const theme = getTheme();
-        const sun = theme.sunVec;
 
         // 1. Regolith Bootprints
         for (let i = 0; i < p.footprints.length; i++) {
@@ -1949,14 +2061,14 @@ export const PrologueEngine = (function createPrologueEngine() {
         ctx.translate(aScreen.x, aScreen.y);
 
         // Harsh cast vacuum shadow
-        ctx.fillStyle = `rgba(4, 4, 5, ${theme.shadowAlpha * 0.94})`;
+        ctx.fillStyle = `rgba(4, 4, 5, ${theme.shadowAlpha * 0.58})`;
         ctx.beginPath();
         ctx.ellipse(
-            sun.x * 11 * s,
-            sun.y * 10 * s,
+            shadow.x * 10 * s,
+            shadow.y * 10 * s,
             13 * s,
             7.5 * s,
-            Math.atan2(sun.y, sun.x),
+            shadow.angle,
             0,
             Math.PI * 2
         );
@@ -2053,29 +2165,44 @@ export const PrologueEngine = (function createPrologueEngine() {
 
     function render(ctx, width, height, dpr, timeSec, options) {
         const opts = options || {};
-        if (terrainDirty || view.width !== width || view.height !== height) {
+        if (view.width !== width || view.height !== height || view.dpr !== dpr) {
             computeView(width, height, dpr);
-            bakeTerrainCanvas();
         }
 
-        // Blit pre-rendered lunar regolith terrain
-        ctx.drawImage(terrainCanvas, 0, 0, width, height);
+        const site = GameState.committedSite || LANDING_ZONES[0];
+        ensureTerrainData(getTheme());
+        const lighting = {
+            site,
+            mode: BaseBuilderEngine.getLightingMode(),
+            solarHours: 12 + Math.max(0, GameState.metSeconds) / 3600,
+        };
+        const glGroundDrawn = drawRegolithGround(ctx, width, height, dpr, lighting);
+        const shadow = getSunShadowVector(glGroundDrawn
+            ? lighting
+            : { ...lighting, mode: REGOLITH_LIGHT_MODES.FLAT });
+        if (glGroundDrawn) {
+            drawRegolithBoulders(ctx, shadow);
+            drawExhaustHaze(ctx);
+        } else {
+            if (terrainDirty) bakeTerrainCanvas();
+            ctx.drawImage(terrainCanvas, 0, 0, width, height);
+        }
 
         // Draw Lunar Lander in center
-        drawLunarLander(ctx, timeSec);
+        drawLunarLander(ctx, timeSec, shadow);
 
         // Draw Debris Field (Salvageable Transceiver node)
-        drawDebrisFields(ctx, timeSec);
+        drawDebrisFields(ctx, timeSec, shadow);
 
         // Draw 3 Precursor Fleet Objects
         const objs = GameState.prologue.objects;
         for (let i = 0; i < objs.length; i++) {
-            drawPrecursorObject(ctx, objs[i], timeSec);
+            drawPrecursorObject(ctx, objs[i], timeSec, shadow);
         }
 
         // Draw Player Astronaut (kept visible & moveable in PROLOGUE and HUNKER_DOWN)
         if (!opts.hideAstronaut) {
-            drawAstronautAndEffects(ctx, timeSec);
+            drawAstronautAndEffects(ctx, timeSec, shadow);
         }
     }
 

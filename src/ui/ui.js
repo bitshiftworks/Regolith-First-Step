@@ -507,6 +507,7 @@ export const UIController = (function createUIController() {
     const elBtnCharterResupply = document.getElementById('btn-charter-resupply');
     const elBtnRetrievePod = document.getElementById('btn-retrieve-pod');
     const elBtnBuilderPause = document.getElementById('btn-builder-pause');
+    const elBtnBuilderLighting = document.getElementById('btn-builder-lighting');
     const elBuilderSpeedBtns = document.querySelectorAll('.builder-speed-btn[data-bspeed]');
     const elBtnBuilderMilestones = document.getElementById('btn-builder-milestones');
     const elMilestonesBtnText = document.getElementById('milestones-btn-text');
@@ -1406,6 +1407,16 @@ export const UIController = (function createUIController() {
         elBtnBuilderPause.classList.toggle('is-pause-active', b.paused);
         elBtnBuilderPause.textContent = b.paused ? 'PAUSED' : 'PAUSE';
         elPauseBanner.classList.toggle('is-hidden', !b.paused || b.lifeSupport.colonyLost);
+
+        if (elBtnBuilderLighting) {
+            const lightingMode = BaseBuilderEngine.getLightingMode();
+            elBtnBuilderLighting.textContent =
+                lightingMode === 'Fixed Raking'
+                    ? 'LIGHT: FIXED'
+                    : lightingMode === 'Flat 2D'
+                        ? 'LIGHT: FLAT'
+                        : 'LIGHT: SWEEP';
+        }
 
         elBuilderSpeedBtns.forEach((btn) => {
             btn.classList.toggle('is-active', !b.paused && Number(btn.dataset.bspeed) === b.speed);
@@ -4605,6 +4616,14 @@ export const UIController = (function createUIController() {
         pausedByBuildFlow = false;
         BaseBuilderEngine.togglePause();
     });
+
+    if (elBtnBuilderLighting) {
+        elBtnBuilderLighting.addEventListener('click', () => {
+            BaseBuilderEngine.cycleLightingMode();
+            GameState.emit('BUILDER_UPDATED');
+            AudioFX.playHover();
+        });
+    }
 
     if (elBtnPauseBannerResume) {
         elBtnPauseBannerResume.addEventListener('click', () => {
