@@ -19,13 +19,14 @@ uniform vec2 uWorldPad;
 uniform vec2 uMacroSize;
 uniform vec3 uSunDir;
 uniform float uAmbient;
+uniform vec3 uGroundTint;
 uniform sampler2D uDetailAlbedo;
 uniform sampler2D uDetailNormal;
 uniform sampler2D uMacroAlbedo;
 uniform sampler2D uMacroNormal;
 uniform vec3 uLightPos[8];
 uniform vec3 uLightDir[8];
-uniform vec3 uLightColor[8];
+uniform vec4 uLightColor[8];
 uniform float uLightRadius[8];
 uniform float uLightCount;
 
@@ -47,7 +48,7 @@ void main() {
 
     float daylight = max(dot(normal, normalize(uSunDir)), 0.0);
     vec3 albedo = clamp(detailAlbedo * (macroAlbedo * 1.35 + 0.72), 0.0, 1.0);
-    vec3 color = albedo * (uAmbient + (1.0 - uAmbient) * daylight * 1.45);
+    vec3 color = albedo * (uAmbient + (1.0 - uAmbient) * daylight * 1.45) * uGroundTint;
 
     for (int i = 0; i < 8; i++) {
         if (float(i) >= uLightCount) break;
@@ -61,8 +62,9 @@ void main() {
             vec2 fromLight = world - uLightPos[i].xy;
             cone = smoothstep(0.18, 0.72, dot(fromLight / max(length(fromLight), 0.001), normalize(lightDir.xy)));
         }
-        float localLight = reach * cone * (0.85 + 0.15 * max(dot(normal, normalize(delta)), 0.0));
-        color += albedo * uLightColor[i] * localLight * 0.46;
+        float facing = max(dot(normal, normalize(delta)), 0.0);
+        float localLight = reach * cone * mix(0.85 + 0.15 * facing, 0.42 + 0.58 * facing, uLightColor[i].a);
+        color += albedo * uLightColor[i].rgb * localLight * 0.46;
     }
 
     gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
@@ -423,7 +425,7 @@ export function createRegolithTerrainGL(options = {}) {
 
         const names = [
             'uSize', 'uDpr', 'uViewCenter', 'uCamera', 'uScale', 'uWorldPad', 'uMacroSize',
-            'uSunDir', 'uAmbient', 'uDetailAlbedo', 'uDetailNormal',
+            'uSunDir', 'uAmbient', 'uGroundTint', 'uDetailAlbedo', 'uDetailNormal',
             'uMacroAlbedo', 'uMacroNormal', 'uLightPos', 'uLightDir',
             'uLightColor', 'uLightRadius', 'uLightCount',
         ];
@@ -503,10 +505,12 @@ export function createRegolithTerrainGL(options = {}) {
                 gl.uniform2f(uniforms.uMacroSize, layout.worldWidth, layout.worldHeight);
                 gl.uniform3f(uniforms.uSunDir, layout.sun.x, layout.sun.y, layout.sun.z);
                 gl.uniform1f(uniforms.uAmbient, layout.ambient);
+                const tint = layout.groundTint || [1, 1, 1];
+                gl.uniform3f(uniforms.uGroundTint, tint[0], tint[1], tint[2]);
 
                 const lightPos = new Float32Array(24);
                 const lightDir = new Float32Array(24);
-                const lightColor = new Float32Array(24);
+                const lightColor = new Float32Array(32);
                 const lightRadius = new Float32Array(8);
                 const lights = (layout.lights || []).slice(0, 8);
                 lights.forEach((light, index) => {
@@ -516,14 +520,15 @@ export function createRegolithTerrainGL(options = {}) {
                     lightDir[index * 3] = light.dx || 0;
                     lightDir[index * 3 + 1] = light.dy || 0;
                     lightDir[index * 3 + 2] = light.dz || 0;
-                    lightColor[index * 3] = light.r;
-                    lightColor[index * 3 + 1] = light.g;
-                    lightColor[index * 3 + 2] = light.b;
+                    lightColor[index * 4] = light.r;
+                    lightColor[index * 4 + 1] = light.g;
+                    lightColor[index * 4 + 2] = light.b;
+                    lightColor[index * 4 + 3] = light.relief || 0;
                     lightRadius[index] = light.radius;
                 });
                 gl.uniform3fv(uniforms.uLightPos, lightPos);
                 gl.uniform3fv(uniforms.uLightDir, lightDir);
-                gl.uniform3fv(uniforms.uLightColor, lightColor);
+                gl.uniform4fv(uniforms.uLightColor, lightColor);
                 gl.uniform1fv(uniforms.uLightRadius, lightRadius);
                 gl.uniform1f(uniforms.uLightCount, lights.length);
 

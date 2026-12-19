@@ -1129,23 +1129,96 @@ export const HunkerDownEngine = (function createHunkerDownEngine() {
         }
     }
 
-    function render(ctx, width, height, dpr, timeSec) {
-        const h = GameState.hunker;
-        const prof = getProfile();
+    function getGroundLighting(h, elapsedHours) {
+        const dust = Math.max(0, Math.min(1, h.panelDust / 100));
+        const power = Math.max(0, Math.min(1, h.power / 15));
+        const warning = power > 0 && (h.power < 22 || h.o2 < 22 || h.cabinTemp < 5.5);
+        const clock = Math.max(0, GameState.metSeconds);
+        const pulse = warning ? 0.5 + 0.5 * Math.sin(clock * 4) : 0;
+        const angle = clock * 0.65;
+        const lights = [];
 
-        // Keep astronaut visible & moveable on the lunar surface during HUNKER_DOWN
-        PrologueEngine.render(ctx, width, height, dpr, timeSec, { hideAstronaut: false });
+        if (power > 0) {
+            lights.push({
+                x: 0, y: 30, z: 15, radius: 115,
+                r: 0.20 * power, g: 0.11 * power, b: 0.055 * power,
+            });
+        }
+        if (h.beaconPlaced && Number.isFinite(h.beaconX) && Number.isFinite(h.beaconY) && power > 0) {
+            lights.push({
+                x: h.beaconX, y: h.beaconY, z: 12, radius: 80,
+                r: 0.025 * power, g: 0.09 * power, b: 0.08 * power,
+            });
+        }
+        if (warning) {
+            lights.push({
+                x: 0, y: 0, z: 8, radius: 260,
+                dx: Math.cos(angle), dy: Math.sin(angle),
+                relief: 1,
+                r: 0.30 * pulse * power, g: 0.13 * pulse * power, b: 0.025 * pulse * power,
+            });
+        }
 
-        // Draw interactive Solar Panel wings & Flat Beacon Spot
-        drawHunkerEvaInteractiveNodes(ctx, timeSec);
+        return {
+            solarHours: 12 + elapsedHours,
+            tint: [1 - dust * 0.04, 1 - dust * 0.025, 1 - dust * 0.015],
+            landerLightScale: power,
+            lights,
+        };
+    }
 
-        // Deepening airless lunar night shadow as countdown progresses
-        const elapsedFrac = 1 - h.hoursRemaining / h.hoursTotal;
-        const darkness = elapsedFrac * prof.nightDarkness;
-        if (darkness > 0.01) {
+    function drawGroundAtmosphere(ctx, width, height, h, prof, elapsedFrac, glGroundDrawn) {
+        const darkness = elapsedFrac * prof.nightDarkness * (glGroundDrawn ? 0.14 : 0.65);
+        if (darkness > 0.001) {
             ctx.fillStyle = `rgba(4, 4, 5, ${darkness})`;
             ctx.fillRect(0, 0, width, height);
         }
+
+        const dust = Math.max(0, Math.min(1, h.panelDust / 100));
+        if (dust > 0.05) {
+            const drift = Math.max(0, GameState.metSeconds) * 7;
+            ctx.save();
+            ctx.strokeStyle = `rgba(192, 199, 205, ${dust * 0.09})`;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let i = 0; i < 12; i++) {
+                const x = (i * 131 + drift) % (width + 50) - 25;
+                const y = (i * 83 + i * i * 19) % height;
+                ctx.moveTo(x, y);
+                ctx.lineTo(x + 12 + dust * 13, y - 4);
+            }
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        if (h.cabinTemp < 7) {
+            const frostAlpha = Math.min(0.12, ((7 - h.cabinTemp) / 7) * 0.12);
+            const frost = ctx.createRadialGradient(
+                width * 0.5, height * 0.5, Math.min(width, height) * 0.3,
+                width * 0.5, height * 0.5, Math.max(width, height) * 0.72
+            );
+            frost.addColorStop(0, 'rgba(34, 211, 238, 0)');
+            frost.addColorStop(1, `rgba(125, 211, 252, ${frostAlpha})`);
+            ctx.fillStyle = frost;
+            ctx.fillRect(0, 0, width, height);
+        }
+    }
+
+    function render(ctx, width, height, dpr, timeSec) {
+        const h = GameState.hunker;
+        const prof = getProfile();
+        const elapsedHours = Math.max(0, Math.min(h.hoursTotal, h.hoursTotal - h.hoursRemaining));
+        const elapsedFrac = h.hoursTotal > 0 ? elapsedHours / h.hoursTotal : 0;
+
+        PrologueEngine.render(ctx, width, height, dpr, timeSec, {
+            hideAstronaut: false,
+            groundLighting: getGroundLighting(h, elapsedHours),
+            drawGroundOverlay: (groundCtx, w, heightPx, glGroundDrawn) =>
+                drawGroundAtmosphere(groundCtx, w, heightPx, h, prof, elapsedFrac, glGroundDrawn),
+        });
+
+        // Draw interactive Solar Panel wings & Flat Beacon Spot
+        drawHunkerEvaInteractiveNodes(ctx, timeSec);
 
         // Lander thermal cabin glow indicator at (0,0)
         const landerPos = PrologueEngine.worldToScreen(0, 0);
@@ -1172,23 +1245,6 @@ export const HunkerDownEngine = (function createHunkerDownEngine() {
         ctx.beginPath();
         ctx.arc(landerPos.x, landerPos.y, 64 * s, 0, Math.PI * 2);
         ctx.fill();
-
-        // Subtle frost vignette if Cabin Temp approaches freezing (< 7°C)
-        if (h.cabinTemp < 7.0) {
-            const frostAlpha = Math.min(0.42, ((7.0 - h.cabinTemp) / 7.0) * 0.42);
-            const frost = ctx.createRadialGradient(
-                width * 0.5,
-                height * 0.5,
-                Math.min(width, height) * 0.3,
-                width * 0.5,
-                height * 0.5,
-                Math.max(width, height) * 0.72
-            );
-            frost.addColorStop(0, 'rgba(34, 211, 238, 0)');
-            frost.addColorStop(1, `rgba(125, 211, 252, ${frostAlpha})`);
-            ctx.fillStyle = frost;
-            ctx.fillRect(0, 0, width, height);
-        }
 
         // Animate Supply Pod landing when countdown completes
         if (h.status === 'LANDING' || h.status === 'COMPLETE') {

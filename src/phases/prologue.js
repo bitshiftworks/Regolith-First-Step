@@ -709,7 +709,7 @@ export const PrologueEngine = (function createPrologueEngine() {
         terrainDirty = false;
     }
 
-    function drawRegolithGround(ctx, width, height, dpr, lighting) {
+    function drawRegolithGround(ctx, width, height, dpr, lighting, ground) {
         if (lighting.mode === REGOLITH_LIGHT_MODES.FLAT) return false;
         if (!regolithGLAttempted) {
             regolithGLAttempted = true;
@@ -755,8 +755,15 @@ export const PrologueEngine = (function createPrologueEngine() {
             worldHeight: extent,
             sun: getSunDirection(lighting),
             ambient: getSunAmbient(lighting),
+            groundTint: ground?.tint,
             lights: [
-                { x: 0, y: 0, z: 24, radius: 155, r: 0.26, g: 0.15, b: 0.07 },
+                {
+                    x: 0, y: 0, z: 24, radius: 155,
+                    r: 0.26 * (ground?.landerLightScale ?? 1),
+                    g: 0.15 * (ground?.landerLightScale ?? 1),
+                    b: 0.07 * (ground?.landerLightScale ?? 1),
+                },
+                ...(ground?.lights || []),
             ],
         });
     }
@@ -2171,12 +2178,13 @@ export const PrologueEngine = (function createPrologueEngine() {
 
         const site = GameState.committedSite || LANDING_ZONES[0];
         ensureTerrainData(getTheme());
+        const ground = opts.groundLighting;
         const lighting = {
             site,
             mode: BaseBuilderEngine.getLightingMode(),
-            solarHours: 12 + Math.max(0, GameState.metSeconds) / 3600,
+            solarHours: ground?.solarHours ?? (12 + Math.max(0, GameState.metSeconds) / 3600),
         };
-        const glGroundDrawn = drawRegolithGround(ctx, width, height, dpr, lighting);
+        const glGroundDrawn = drawRegolithGround(ctx, width, height, dpr, lighting, ground);
         const shadow = getSunShadowVector(glGroundDrawn
             ? lighting
             : { ...lighting, mode: REGOLITH_LIGHT_MODES.FLAT });
@@ -2187,6 +2195,7 @@ export const PrologueEngine = (function createPrologueEngine() {
             if (terrainDirty) bakeTerrainCanvas();
             ctx.drawImage(terrainCanvas, 0, 0, width, height);
         }
+        if (opts.drawGroundOverlay) opts.drawGroundOverlay(ctx, width, height, glGroundDrawn);
 
         // Draw Lunar Lander in center
         drawLunarLander(ctx, timeSec, shadow);
