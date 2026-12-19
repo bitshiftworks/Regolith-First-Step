@@ -3679,7 +3679,7 @@ export const UIController = (function createUIController() {
                         ? 'Halted (0% O2)'
                         : res.brownout
                             ? 'Extractors Paused'
-                            : `+${(res.icePerHr || 0).toFixed(1)} t/h`;
+                            : `+${(res.icePerHr || 0).toFixed(1)} t/h gross`;
             }
 
             const elColonyWaterKpi = document.getElementById('colony-water-kpi');
@@ -3689,10 +3689,15 @@ export const UIController = (function createUIController() {
                 const wVal = Number(res.water) || 0;
                 const wCap = res.waterCap || 100;
                 const wRate = Number(res.waterNetPerHr) || 0;
+                const waterDryPenaltyActive = wVal <= 0.05 && wRate < 0;
                 elColonyWaterVal.textContent = `${wVal.toFixed(0)} / ${wCap} t`;
                 if (wVal <= 0.1) {
                     elColonyWaterVal.style.color = 'var(--accent-crimson)';
-                    elColonyWaterSub.textContent = 'DRY · −50% AG OUTPUT';
+                    elColonyWaterSub.textContent = waterDryPenaltyActive
+                        ? 'DRY · −50% AG OUTPUT'
+                        : wVal <= 0.05
+                            ? 'DRY'
+                            : 'LOW';
                     if (elColonyWaterKpi) elColonyWaterKpi.style.borderColor = 'rgba(244, 63, 94, 0.7)';
                 } else if (res.waterFull) {
                     elColonyWaterVal.style.color = '#38bdf8';
@@ -3711,7 +3716,8 @@ export const UIController = (function createUIController() {
                 : res.powerNetKw < 0
                     ? 'var(--accent-amber)'
                     : 'var(--accent-cyan)';
-            elColonyPwrBat.textContent = `${res.powerStoredKwh.toFixed(0)} / ${res.powerCapacityKwh} kWh${res.nightEscalationActive ? ' · +25% NIGHT' : ''
+            const twilightOrNightLabel = b.isNight ? ' · +25% NIGHT' : ' · +25% TWILIGHT';
+            elColonyPwrBat.textContent = `${res.powerStoredKwh.toFixed(0)} / ${res.powerCapacityKwh} kWh${res.nightEscalationActive ? twilightOrNightLabel : ''
                 }`;
 
             if (b.selectedStructureId || b.selectedTile) {
