@@ -143,6 +143,7 @@ export const ActiveSave = (function createActiveSave() {
         solarFactor: b.solarFactor,
         dustEfficiency: b.dustEfficiency,
         isNight: Boolean(b.isNight),
+        nightModeEnabled: Boolean(b.nightModeEnabled),
         revealed: b.revealed ? Array.from(b.revealed) : null,
         prepped: Array.isArray(b.tiles) ? b.tiles.map((t) => (t && t.isPrepped ? 1 : 0)) : null,
         sitePrepJobs: Array.isArray(b.sitePrepJobs) ? cloneJSON(b.sitePrepJobs) : [],
@@ -311,6 +312,7 @@ export const ActiveSave = (function createActiveSave() {
       b.solarFactor = typeof sb.solarFactor === 'number' ? sb.solarFactor : 0.88;
       b.dustEfficiency = typeof sb.dustEfficiency === 'number' ? sb.dustEfficiency : 0.92;
       b.isNight = Boolean(sb.isNight);
+      b.nightModeEnabled = sb.nightModeEnabled === true;
       b.selectedTool = null;
       b.hoverTile = null;
 
@@ -546,6 +548,9 @@ export const ActiveSave = (function createActiveSave() {
           intensityLevel: 1.0,
           audioCueTimer: 0,
         };
+      }
+      if (!b.isNight || b.solarFlare.state !== 'CLEAR' || b.solarFlare.safeModeEnabled) {
+        b.nightModeEnabled = false;
       }
       const maxFlareInterval = HAZARD_TUNING.FLARE_CLEAR_GAP_MAX_SEC;
       const nextFlareInSec = b.solarFlare.nextFlareInSec;

@@ -810,11 +810,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         if (!pad) return false;
         if (mp.launched || mp.launching || mp.stage >= 2) return false;
 
-        if (pad.understaffed || pad.surgeDamaged || b.resources.brownout || isSafeModeOn()) {
+        if (pad.understaffed || pad.surgeDamaged || b.resources.brownout || isSafeModeOn() || b.nightModeEnabled) {
             AudioFX.playAlert();
             GameState.showToast(
                 'LAUNCH COMPLEX OFFLINE',
-                'Ensure the Heavy Launch Complex is powered, staffed, repaired, and not in Safe Mode.',
+                'Ensure the Heavy Launch Complex is powered, staffed, repaired, and not in Safe Mode or Night Mode.',
                 'amber',
                 4.5
             );
@@ -900,11 +900,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         if (mp.fuelLoaded >= MTV_CONFIG.fuelRequired) return false;
 
         if (!mp.fuelingActive) {
-            if (pad.understaffed || pad.surgeDamaged || b.resources.brownout || isSafeModeOn()) {
+            if (pad.understaffed || pad.surgeDamaged || b.resources.brownout || isSafeModeOn() || b.nightModeEnabled) {
                 AudioFX.playAlert();
                 GameState.showToast(
                     'CRYO PUMPS LOCKED · PAD OFFLINE',
-                    'Restore Launch Complex power, staffing, and stand down Safe Mode before cryo loading.',
+                    'Restore Launch Complex power and staffing, and stand down Safe Mode or Night Mode before cryo loading.',
                     'amber',
                     4.5
                 );
@@ -973,11 +973,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             );
             return false;
         }
-        if (pad.understaffed || pad.surgeDamaged || b.resources.brownout || isSafeModeOn()) {
+        if (pad.understaffed || pad.surgeDamaged || b.resources.brownout || isSafeModeOn() || b.nightModeEnabled) {
             AudioFX.playAlert();
             GameState.showToast(
                 'LAUNCH HOLD · PAD SYSTEMS NOT NOMINAL',
-                'Power, staff, and repair the Heavy Launch Complex and stand down Safe Mode before ignition.',
+                'Power, staff, and repair the Heavy Launch Complex and stand down Safe Mode or Night Mode before ignition.',
                 'amber',
                 4.5
             );
@@ -1426,7 +1426,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
     function getOperationalLandingPad() {
         const b = GameState.builder;
         if (!b || !b.initialized || !Array.isArray(b.structures)) return null;
-        if (b.resources && b.resources.brownout) return null;
+        if (b.nightModeEnabled || (b.resources && b.resources.brownout)) return null;
         return (
             b.structures.find(
                 (s) => s.type === 'landing_pad' && !s.surgeDamaged && !s.understaffed && !s.lowVoltage
@@ -2193,6 +2193,16 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         // Manual Comms Relay expansion check
         if (explicitTier === null) {
+            if (b.nightModeEnabled) {
+                AudioFX.playAlert();
+                GameState.showToast(
+                    'COMMS RELAY PAUSED · NIGHT MODE',
+                    'Stand down Night Mode to expand the perimeter.',
+                    'amber',
+                    4.5
+                );
+                return false;
+            }
             const relay = b.structures.find((s) => s.type === 'comms_relay');
             if (!relay) {
                 AudioFX.playAlert();
@@ -2248,6 +2258,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const sf = b.solarFlare;
         const ms = ensureMilestonesObj();
         const safeMode = Boolean(sf && sf.safeModeEnabled);
+        const nightMode = b.nightModeEnabled;
 
         // Pass 1: Determine Habitat bed capacity and operational crew bandwidth (3 modules per colonist; excludes Roads & Battery Banks)
         let totalHabBedsCount = 0;
@@ -2356,6 +2367,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 if (s.repairing) repairingCount++;
             }
             if (s.understaffed || s.lowVoltage) return;
+            if (nightMode && s.type === 'sinterer') return;
 
             const wm = getWearMult(s);
             const remoteHaul = needsPhysicalHaulage(s);
@@ -2505,17 +2517,17 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const o2TankLoad = o2TankCount * Math.abs(BUILD_CATALOG.o2_tank.powerKw);
         const garageLoad = garageCount * Math.abs(BUILD_CATALOG.rover_garage.powerKw);
         const substationLoad = substationOnlineCount * Math.abs(BUILD_CATALOG.substation.powerKw);
-        const relayLoad = relayCount * Math.abs(BUILD_CATALOG.comms_relay.powerKw);
-        const padLoad = padCount * Math.abs(BUILD_CATALOG.landing_pad.powerKw);
-        const maintLoad = safeMode
+        const relayLoad = nightMode ? 0 : relayCount * Math.abs(BUILD_CATALOG.comms_relay.powerKw);
+        const padLoad = nightMode ? 0 : padCount * Math.abs(BUILD_CATALOG.landing_pad.powerKw);
+        const maintLoad = safeMode || nightMode
             ? 0
             : maintCount * Math.abs(BUILD_CATALOG.maintenance_bay.powerKw);
-        const launchComplexLoad = safeMode
+        const launchComplexLoad = safeMode || nightMode
             ? 0
             : launchComplexCount * Math.abs(BUILD_CATALOG.launch_complex.powerKw);
         const mp = b.marsProgram;
         const cryoPumpLoad =
-            !safeMode &&
+            !safeMode && !nightMode &&
                 launchComplexCount > 0 &&
                 mp &&
                 mp.fuelingActive &&
@@ -2662,6 +2674,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         b.solarHours = 12;
         b.solarFactor = prof.maxSolar;
         b.isNight = false;
+        b.nightModeEnabled = false;
         b.selectedTool = null;
         b.hoverTile = null;
         b.selectedTile = null;
@@ -3143,6 +3156,13 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         return Boolean(sf && sf.safeModeEnabled);
     }
 
+    function isNightModeShed(type) {
+        return Boolean(
+            GameState.builder.nightModeEnabled &&
+            ['sinterer', 'comms_relay', 'landing_pad', 'maintenance_bay', 'launch_complex'].includes(type)
+        );
+    }
+
     function recallBotsForSafeMode() {
         const b = GameState.builder;
         const bot = b.surveyBot;
@@ -3213,6 +3233,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const next = typeof forceVal === 'boolean' ? forceVal : !sf.safeModeEnabled;
         if (next === sf.safeModeEnabled) return;
 
+        if (next) b.nightModeEnabled = false;
         sf.safeModeEnabled = next;
         AudioFX.playSafeModeToggle(next);
 
@@ -3246,6 +3267,34 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         }
         GameState.emit('BUILDER_UPDATED');
         ActiveSave.save('safemode');
+    }
+
+    function toggleNightMode() {
+        const b = GameState.builder;
+        if (!b.initialized || b.lifeSupport.colonyLost) return;
+        const next = !b.nightModeEnabled;
+        if (next && (!b.isNight || getProfile().cycleMode === 'polar' || !b.solarFlare || b.solarFlare.state !== 'CLEAR')) {
+            GameState.showToast(
+                'NIGHT MODE UNAVAILABLE',
+                'Night Mode requires lunar night and CLEAR solar weather. Use Safe Mode during solar alerts.',
+                'amber',
+                4.5
+            );
+            return;
+        }
+        if (next) b.solarFlare.safeModeEnabled = false;
+        b.nightModeEnabled = next;
+        recalcColonyBudgets();
+        GameState.showToast(
+            next ? 'NIGHT MODE ON · SHIELDS DOWN' : 'NIGHT MODE OFF',
+            next
+                ? 'Non-essential loads paused. The colony remains unshielded from CME surges.'
+                : 'Non-essential loads restored when otherwise operational.',
+            next ? 'amber' : 'emerald',
+            4.5
+        );
+        GameState.emit('BUILDER_UPDATED');
+        ActiveSave.save('autosave');
     }
 
     function startStructureRepair(struct) {
@@ -6063,7 +6112,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 rb.state = b.solarFlare && b.solarFlare.safeModeEnabled ? 'SHELTERED' : 'STANDBY';
             }
             const bayOperational =
-                !b.resources.brownout && !maintBay.surgeDamaged && !maintBay.understaffed;
+                !b.resources.brownout && !maintBay.surgeDamaged && !maintBay.understaffed && !b.nightModeEnabled;
             const safeModePaused = Boolean(b.solarFlare && b.solarFlare.safeModeEnabled);
             const stormActive = Boolean(b.solarFlare && b.solarFlare.state === 'ACTIVE');
 
@@ -6358,7 +6407,14 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             }
         }
 
+        const nightModeExitedAtDaybreak = b.nightModeEnabled && !b.isNight;
+        if (nightModeExitedAtDaybreak) b.nightModeEnabled = false;
         recalcColonyBudgets();
+        if (nightModeExitedAtDaybreak) {
+            GameState.showToast('NIGHT MODE OFF · DAYLIGHT', 'Non-essential loads restored.', 'cyan', 4.0);
+            GameState.emit('BUILDER_UPDATED');
+            ActiveSave.save('autosave');
+        }
         const res = b.resources;
         const ls = b.lifeSupport;
 
@@ -6418,9 +6474,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 !launchPad.surgeDamaged &&
                 !launchPad.understaffed &&
                 !res.brownout &&
+                !b.nightModeEnabled &&
                 !(b.solarFlare && b.solarFlare.safeModeEnabled)
             );
-            if (mp.fuelingActive && !mp.launching && !mp.launched) {
+            if (mp.fuelingActive && !mp.launching && !mp.launched && !b.nightModeEnabled) {
                 if (!padReady || mp.stage < 2 || !isCrawlerwayConnected()) {
                     mp.fuelingActive = false;
                     GameState.emit('BUILDER_UPDATED');
@@ -6769,6 +6826,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     hazardDirector.activeHazard !== 'MICROMETEORITE'
                 ) {
                     sf.state = 'WARNING';
+                    if (b.nightModeEnabled) {
+                        b.nightModeEnabled = false;
+                        recalcColonyBudgets();
+                    }
                     sf.warningDurationSec = HAZARD_TUNING.FLARE_WARNING_DURATION_SEC;
                     sf.phaseDurationSec = HAZARD_TUNING.FLARE_WARNING_DURATION_SEC;
                     sf.phaseRemainingSec = sf.phaseDurationSec;
@@ -10778,6 +10839,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     function onStateRestored() {
         const b = GameState.builder;
+        if (getProfile().cycleMode === 'polar') b.nightModeEnabled = false;
         let maxId = nextStructId;
         if (Array.isArray(b.structures)) {
             b.structures.forEach((s) => {
@@ -10892,6 +10954,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const bay = b.structures.find((s) => s.type === 'maintenance_bay');
         const rb = b.repairBot;
         if (!bay) return 'OFFLINE';
+        if (b.nightModeEnabled) return 'PAUSED — NIGHT MODE';
         if (bay.understaffed) return 'UNDERSTAFFED — NEED CREW';
         if (b.resources.brownout || bay.surgeDamaged) return 'BAY OFFLINE';
         const safeModeOn = Boolean(b.solarFlare && b.solarFlare.safeModeEnabled);
@@ -10937,6 +11000,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         getSitePrepJobAt,
         isTier2Unlocked,
         isSafeModeOn,
+        isNightModeShed,
         repairStructureCondition,
         getRepairCost,
         getStructCondition,
@@ -10960,6 +11024,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         setSpeed,
         togglePause,
         toggleSafeMode,
+        toggleNightMode,
         recallSurveyBot,
         dispatchBotToRetrievePod,
         reinforceCargoFleet,

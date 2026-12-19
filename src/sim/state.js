@@ -176,6 +176,7 @@ export const GameState = {
         solarFactor: 0.88,
         dustEfficiency: 0.92,
         isNight: false,
+        nightModeEnabled: false,
         selectedTool: null, // 'habitat' | 'solar' | 'battery' | 'sinterer' | 'scrubber' | 'hydroponics' | 'survey' | 'demolish' | null
         hoverTile: null, // { col, row } | null
         selectedTile: null, // { col, row } | null (empty tile inspector / site prep)

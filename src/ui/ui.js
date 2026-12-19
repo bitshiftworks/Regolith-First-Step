@@ -489,6 +489,10 @@ export const UIController = (function createUIController() {
     const elColonyWeatherVal = document.getElementById('colony-weather-val');
     const elBtnHudSafemode = document.getElementById('btn-hud-safemode');
     const elHudSafemodeState = document.getElementById('hud-safemode-state');
+    const elNightModeControl = document.getElementById('night-mode-control');
+    const elBtnHudNightmode = document.getElementById('btn-hud-nightmode');
+    const elHudNightmodeState = document.getElementById('hud-nightmode-state');
+    const elColonyNightSub = document.getElementById('colony-night-sub');
     const elColonyShieldSub = document.getElementById('colony-shield-sub');
     const elInvCoreKits = document.getElementById('inv-core-kits');
     const elInvBotParts = document.getElementById('inv-botparts');
@@ -2052,6 +2056,7 @@ export const UIController = (function createUIController() {
         const msProg = BaseBuilderEngine.getMilestoneProgress();
         const isUnderstaffed = Boolean(struct.understaffed);
         const isLowVoltage = Boolean(struct.lowVoltage);
+        const nightShed = BaseBuilderEngine.isNightModeShed(struct.type);
 
         elStructInspectCard.classList.toggle(
             'is-worn',
@@ -2145,6 +2150,9 @@ export const UIController = (function createUIController() {
         if (isLowVoltage && struct.type !== 'substation') {
             descText = `[${struct.powerReason || 'LOW VOLTAGE'}] ${descText}`;
         }
+        if (nightShed) {
+            descText = `[PAUSED — NIGHT MODE · POWER LOAD SHED] ${baseDesc}`;
+        }
 
         if (struct.hopper && !struct.inCoreUmbilical) {
             const h = struct.hopper;
@@ -2187,10 +2195,12 @@ export const UIController = (function createUIController() {
         }
 
         if (showExpand) {
-            const relayOffline = Boolean(struct.surgeDamaged || b.resources.brownout || isUnderstaffed);
+            const relayOffline = Boolean(struct.surgeDamaged || b.resources.brownout || isUnderstaffed || nightShed);
             elBtnStructExpand.classList.remove('is-hidden');
             elBtnStructExpand.disabled = relayOffline;
-            elBtnStructExpand.textContent = isUnderstaffed
+            elBtnStructExpand.textContent = nightShed
+                ? 'PAUSED — NIGHT MODE'
+                : isUnderstaffed
                 ? 'UNDERSTAFFED — NEED CREW'
                 : relayOffline
                     ? 'RELAY OFFLINE — RESTORE POWER'
@@ -2216,6 +2226,7 @@ export const UIController = (function createUIController() {
                     !b.resources.brownout &&
                     !struct.surgeDamaged &&
                     !isUnderstaffed &&
+                    !nightShed &&
                     !BaseBuilderEngine.isSafeModeOn();
                 const weatherClear = !b.solarFlare || b.solarFlare.state === 'CLEAR';
                 const fuelPct = Math.min(100, (mp.fuelLoaded / MTV_CONFIG.fuelRequired) * 100);
@@ -2279,7 +2290,9 @@ export const UIController = (function createUIController() {
                     if (showFuel) {
                         const hasProp = (b.resources.propellant || 0) > 0.1;
                         elBtnMtvFuel.classList.toggle('is-active', Boolean(mp.fuelingActive));
-                        elBtnMtvFuel.textContent = mp.fuelingActive
+                        elBtnMtvFuel.textContent = mp.fuelingActive && nightShed
+                            ? 'PAUSE CRYO FUELING · NIGHT MODE (0 kW)'
+                            : mp.fuelingActive
                             ? 'PAUSE CRYO FUELING (−2.5 kW)'
                             : hasProp
                                 ? 'BEGIN CRYO FUELING (−2.5 kW)'
@@ -3578,7 +3591,27 @@ export const UIController = (function createUIController() {
                 elBtnHudSafemode.classList.toggle('is-on', sf.safeModeEnabled);
                 elBtnHudSafemode.classList.toggle('is-urgent', sf.state === 'WARNING' || sf.state === 'ACTIVE');
                 elHudSafemodeState.textContent = sf.safeModeEnabled ? 'ON' : 'OFF';
-                elColonyShieldSub.textContent = sf.safeModeEnabled
+                const polarSite = BaseBuilderEngine.getProfile().cycleMode === 'polar';
+                const nightReason = polarSite
+                    ? 'Unavailable at polar sites: there is no lunar night.'
+                    : !b.isNight
+                        ? 'Unavailable during daylight; requires lunar night.'
+                        : sf.state !== 'CLEAR'
+                            ? 'Requires CLEAR solar weather; use Safe Mode during solar alerts.'
+                            : 'Sheds non-essential loads; Safe Mode will be switched off.';
+                elBtnHudNightmode.disabled = !b.nightModeEnabled && (polarSite || !b.isNight || sf.state !== 'CLEAR');
+                elNightModeControl.title = nightReason;
+                elBtnHudNightmode.title = nightReason;
+                elBtnHudNightmode.classList.toggle('is-on', b.nightModeEnabled);
+                elBtnHudNightmode.setAttribute('aria-pressed', String(b.nightModeEnabled));
+                elHudNightmodeState.textContent = b.nightModeEnabled ? 'ON' : 'OFF';
+                elColonyNightSub.classList.toggle('is-unshielded', b.nightModeEnabled);
+                elColonyNightSub.textContent = b.nightModeEnabled
+                    ? 'SHIELDS DOWN · Sinterers, relay, landing pad, maintenance dispatch, launch complex & cryopump paused.'
+                    : nightReason;
+                elColonyShieldSub.textContent = b.nightModeEnabled
+                    ? 'Unshielded: use Safe Mode for CME protection.'
+                    : sf.safeModeEnabled
                     ? 'Shield ON (−1.5 kW): Solar −70%, Sinterers halted, rovers locked & SRV-02 recharge paused.'
                     : sf.damagedCount > 0
                         ? `${sf.damagedCount} damaged module${sf.damagedCount > 1 ? 's' : ''} offline — tap the wrench on the map to repair.`
@@ -3628,6 +3661,8 @@ export const UIController = (function createUIController() {
                     ? 'Halted (0% O2)'
                     : sf && sf.safeModeEnabled
                         ? 'Halted (Safe Mode)'
+                        : b.nightModeEnabled
+                            ? 'Halted (Night Mode)'
                         : res.brownout
                             ? 'Sinterers Paused'
                             : ls.starvationActive
@@ -4602,6 +4637,10 @@ export const UIController = (function createUIController() {
 
     elBtnHudSafemode.addEventListener('click', () => {
         BaseBuilderEngine.toggleSafeMode();
+    });
+
+    elBtnHudNightmode.addEventListener('click', () => {
+        BaseBuilderEngine.toggleNightMode();
     });
 
     elBtnFlareRecall.addEventListener('click', () => {
