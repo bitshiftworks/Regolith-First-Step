@@ -103,6 +103,58 @@ function hashString(value) {
     return hash >>> 0;
 }
 
+function smoothstep(edge0, edge1, value) {
+    const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+}
+
+function createCraterProfile(crater) {
+    const seed = hashString(`${crater.id || ''}:${crater.cx}:${crater.cy}:${crater.radius}`);
+    const phaseA = (seed / 4294967296) * Math.PI * 2;
+    const phaseB = (((seed >>> 8) ^ 0x9e3779b9) / 4294967296) * Math.PI * 2;
+    const phaseC = (((seed >>> 16) ^ 0x85ebca6b) / 4294967296) * Math.PI * 2;
+
+    return (angle, distanceRatio) => {
+        const warp = 1
+            + 0.072 * Math.sin(angle * 3 + phaseA)
+            + 0.022 * Math.sin(angle * 5 + phaseB)
+            + 0.012 * Math.sin(angle * 8 + phaseC);
+        const radius = distanceRatio / warp;
+
+        if (radius >= 1.68) return 0;
+        if (crater.scour) return -23 * (1 - smoothstep(0.78, 1.08, radius));
+        if (crater.graded) return 14 * (1 - smoothstep(0.75, 1.05, radius));
+
+        const wallShape = 1
+            + 0.035 * Math.sin(angle * 2 + phaseB)
+            + 0.018 * Math.sin(angle * 5 + phaseC);
+        const bowl = -49 * wallShape * (1 - smoothstep(0.58, 0.99, radius));
+        const slump = -2.2 * Math.sin(angle * 2 + phaseC)
+            * Math.exp(-(((radius - 0.68) / 0.15) ** 2));
+        const ridgeWidth = 0.061 * (1
+            + 0.14 * Math.sin(angle * 2 + phaseA)
+            + 0.07 * Math.sin(angle * 6 + phaseB));
+        const ridgeHeight = 34 * (0.91
+            + 0.12 * Math.sin(angle * 4 + phaseC)
+            + 0.05 * Math.cos(angle * 7 + phaseA));
+        const ridge = ridgeHeight
+            * Math.exp(-0.5 * ((radius - 0.91) / ridgeWidth) ** 2);
+        const skirtFade = smoothstep(0.95, 1.10, radius)
+            * (1 - smoothstep(1.05, 1.68, radius));
+        const skirtMottle = 0.68
+            + 0.19 * Math.sin(angle * 9 + phaseB + radius * 13)
+            + 0.13 * Math.sin(angle * 4 - phaseA - radius * 7);
+        const skirt = 4.2 * skirtFade * skirtMottle;
+
+        return bowl + slump + ridge + skirt;
+    };
+}
+
+export function sampleCraterProfile(crater, angle, distanceRatio) {
+    if (!crater || !Number.isFinite(angle) || !Number.isFinite(distanceRatio)) return 0;
+    return createCraterProfile(crater)(angle, distanceRatio);
+}
+
 function makeDetailTextures(gl, site) {
     const size = 512;
     const seed = hashString(`regolith-detail:${site?.id || site?.code || site || 'south-pole-rim'}`);
@@ -118,7 +170,9 @@ function makeDetailTextures(gl, site) {
 
     const makeNoise = (cells) => Float32Array.from({ length: cells * cells }, () => rand());
     const broadNoise = makeNoise(4);
+    const mottleNoise = makeNoise(12);
     const grainNoise = makeNoise(128);
+    const microNoise = makeNoise(256);
     const height = new Float32Array(size * size);
     function sample(noise, cells, x, y) {
         const gx = x * cells / size;
@@ -139,9 +193,12 @@ function makeDetailTextures(gl, site) {
         for (let x = 0; x < size; x++) {
             const index = (y * size + x) * 4;
             const broad = sample(broadNoise, 4, x, y);
+            const mottle = sample(mottleNoise, 12, x, y);
             const grain = sample(grainNoise, 128, x, y);
-            height[y * size + x] = broad * 6.0 + grain * 0.015;
-            const tone = 110 + (broad - 0.5) * 10 + (grain - 0.5) * 7;
+            const micro = sample(microNoise, 256, x, y);
+            height[y * size + x] = broad * 6.0 + grain * 0.02 + micro * 0.012;
+            const tone = 110 + (broad - 0.5) * 10 + (mottle - 0.5) * 2.4
+                + (grain - 0.5) * 7 + (micro - 0.5) * 2;
             albedo.data[index] = Math.max(0, Math.min(255, tone - 2));
             albedo.data[index + 1] = Math.max(0, Math.min(255, tone));
             albedo.data[index + 2] = Math.max(0, Math.min(255, tone + 3));
@@ -215,40 +272,35 @@ function stampMacroFeatureMap(gl, macro, bake) {
         y: ((y + padY) / worldHeight) * size,
     });
 
+    const heightData = heightCtx.getImageData(0, 0, size, size);
     (bake.craters || []).forEach((crater) => {
         if (!crater) return;
         const point = toMacro(crater.cx * tileSize, crater.cy * tileSize);
         const radius = Math.max(4, crater.radius * tileSize / worldWidth * size);
-        heightCtx.save();
-        heightCtx.beginPath();
-        heightCtx.arc(point.x, point.y, radius, 0, Math.PI * 2);
-        heightCtx.clip();
-        const gradient = heightCtx.createRadialGradient(
-            point.x,
-            point.y,
-            radius * 0.08,
-            point.x,
-            point.y,
-            radius
-        );
-        if (crater.scour) {
-            gradient.addColorStop(0, '#696969');
-            gradient.addColorStop(0.55, '#727272');
-            gradient.addColorStop(0.9, '#808080');
-            gradient.addColorStop(1, '#808080');
-        } else if (crater.graded) {
-            gradient.addColorStop(0, '#969696');
-            gradient.addColorStop(1, '#8a8a8a');
-        } else {
-            gradient.addColorStop(0, '#4f4f4f');
-            gradient.addColorStop(0.68, '#777777');
-            gradient.addColorStop(0.82, '#a5a5a5');
-            gradient.addColorStop(1, '#858585');
+        const extent = Math.ceil(radius * 1.68 * 1.106);
+        const left = Math.max(0, Math.floor(point.x - extent));
+        const right = Math.min(size - 1, Math.ceil(point.x + extent));
+        const top = Math.max(0, Math.floor(point.y - extent));
+        const bottom = Math.min(size - 1, Math.ceil(point.y + extent));
+        const profile = createCraterProfile(crater);
+
+        for (let y = top; y <= bottom; y++) {
+            for (let x = left; x <= right; x++) {
+                const dx = x + 0.5 - point.x;
+                const dy = y + 0.5 - point.y;
+                const distanceRatio = Math.hypot(dx, dy) / radius;
+                if (distanceRatio > 1.68 * 1.106) continue;
+                const angle = Math.atan2(dy, dx);
+                const index = (y * size + x) * 4;
+                const height = Math.max(0, Math.min(255,
+                    heightData.data[index] + profile(angle, distanceRatio)));
+                heightData.data[index] = height;
+                heightData.data[index + 1] = height;
+                heightData.data[index + 2] = height;
+            }
         }
-        heightCtx.fillStyle = gradient;
-        heightCtx.fillRect(point.x - radius, point.y - radius, radius * 2, radius * 2);
-        heightCtx.restore();
     });
+    heightCtx.putImageData(heightData, 0, 0);
 
     (bake.roads || []).forEach((road) => {
         if (!road) return;
@@ -271,7 +323,6 @@ function stampMacroFeatureMap(gl, macro, bake) {
         heightCtx.strokeRect(point.x + 2, point.y + 2, width - 4, height - 4);
     });
 
-    const heightData = heightCtx.getImageData(0, 0, size, size);
     const normalCanvas = document.createElement('canvas');
     normalCanvas.width = size;
     normalCanvas.height = size;

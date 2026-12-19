@@ -724,7 +724,8 @@ export const PrologueEngine = (function createPrologueEngine() {
         const pad = extent / 2;
         const key = `${lighting.site.id}:${cachedTerrainSeed}:${extent}`;
         if (key !== regolithBakeKey) {
-            const craters = cachedCraters.map((crater) => ({
+            const craters = cachedCraters.map((crater, index) => ({
+                id: `prologue-${index}`,
                 cx: crater.x,
                 cy: crater.y,
                 radius: crater.r,
@@ -1428,7 +1429,7 @@ export const PrologueEngine = (function createPrologueEngine() {
         ctx.setLineDash([]);
 
         if (isRecharging) {
-            ctx.fillStyle = 'rgba(34, 211, 238, 0.05)';
+            ctx.fillStyle = 'rgba(34, 211, 238, 0.02)';
             ctx.beginPath();
             ctx.arc(0, 0, ringR, 0, Math.PI * 2);
             ctx.fill();

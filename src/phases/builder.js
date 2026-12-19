@@ -10728,30 +10728,20 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         } else {
             ctx.save();
             for (const crater of b.craters || []) {
-                if (crater.graded) continue;
                 const x = crater.cx * TILE_SIZE;
                 const y = crater.cy * TILE_SIZE;
-                const rim = (crater.radius + (crater.rimBuffer ?? 0.65)) * TILE_SIZE;
-                ctx.strokeStyle = 'rgba(245, 158, 11, 0.2)';
-                ctx.lineWidth = 1.1;
-                ctx.setLineDash([6, 6]);
-                ctx.beginPath();
-                ctx.arc(x, y, rim, 0, Math.PI * 2);
-                ctx.stroke();
-                ctx.setLineDash([]);
-                if (crater.name) {
-                    ctx.font = crater.isPrimary
-                        ? '600 10px "IBM Plex Mono", monospace'
-                        : '500 9px "IBM Plex Mono", monospace';
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'middle';
-                    ctx.fillStyle = crater.isPrimary
-                        ? 'rgba(226, 232, 240, 0.72)'
-                        : 'rgba(148, 198, 214, 0.52)';
-                    ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-                    ctx.shadowBlur = 4;
-                    ctx.fillText(crater.name.toUpperCase(), x, y);
-                }
+                if (!crater.name) continue;
+                ctx.font = crater.isPrimary
+                    ? '600 10px "IBM Plex Mono", monospace'
+                    : '500 9px "IBM Plex Mono", monospace';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = crater.isPrimary
+                    ? 'rgba(226, 232, 240, 0.72)'
+                    : 'rgba(148, 198, 214, 0.52)';
+                ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+                ctx.shadowBlur = 4;
+                ctx.fillText(crater.name.toUpperCase(), x, y);
             }
             ctx.restore();
         }

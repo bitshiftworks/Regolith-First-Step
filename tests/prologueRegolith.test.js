@@ -90,10 +90,7 @@ test('Prologue and Hunker share registered WebGL ground and fall back without do
         const landerShadow = target.ellipses.find((ellipse) => Math.abs(ellipse[2] - 48 * uniforms.uScale) < 0.001);
         assert.ok(landerShadow[0] * uniforms.uSunDir[0] + landerShadow[1] * uniforms.uSunDir[1] < 0);
         assert.ok(uniforms.uLightColor[0] > uniforms.uLightColor[1]);
-        const crater = PrologueEngine.getCraters()[0];
-        assert.ok(arcs.some(([x, y, r]) => Math.abs(x - (crater.x + 1024) / 4) < 0.001 &&
-            Math.abs(y - (crater.y + 1024) / 4) < 0.001 && Math.abs(r - crater.r / 4) < 0.001));
-        assert.ok(arcs.some(([x, y, r]) => x === 256 && y === 256 && r === 30.5));
+        assert.equal(arcs.length, 0, 'WebGL crater profiles should not add circular 2D height stamps');
         assert.equal(target.depth, 0);
 
         target.images.length = 0;

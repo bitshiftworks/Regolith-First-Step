@@ -8,7 +8,8 @@ import {
     getSunAmbient,
     getSunShadowVector,
 } from '../src/render/regolithSun.js';
-import { createRegolithTerrainGL } from '../src/render/regolithTerrainGL.js';
+import { createRegolithTerrainGL, sampleCraterProfile } from '../src/render/regolithTerrainGL.js';
+import { generateWorldCraters } from '../src/sim/craters.js';
 
 test('LZ-01 Sweeping sun completes 360 degrees across one 14-sol cycle', () => {
     assert.equal(POLAR_360_CYCLE_SOL_HOURS, 14 * 24);
@@ -91,6 +92,31 @@ test('sun lighting is deterministic, pause-safe, fixed-raking, and flat-2D compa
     assert.ok(Number.isFinite(shadow.x));
     assert.ok(Number.isFinite(shadow.y));
     assert.ok(Number.isFinite(shadow.angle));
+});
+
+test('crater profile is azimuthally irregular, deterministic, and feathers beyond the ejecta skirt', () => {
+    const crater = { id: 'test-crater', cx: 12, cy: 19, radius: 8 };
+    const samples = Array.from({ length: 16 }, (_, index) =>
+        sampleCraterProfile(crater, index * Math.PI / 8, 0.91));
+
+    assert.ok(Math.max(...samples) - Math.min(...samples) > 3);
+    assert.deepEqual(samples, Array.from({ length: 16 }, (_, index) =>
+        sampleCraterProfile(crater, index * Math.PI / 8, 0.91)));
+    assert.equal(sampleCraterProfile(crater, 0.7, 1.68 * 1.11), 0);
+    assert.equal(sampleCraterProfile(crater, 0.7, 1.8), 0);
+    for (let angle = 0; angle < Math.PI * 2; angle += Math.PI / 4) {
+        let previous = sampleCraterProfile(crater, angle, 1.4);
+        for (let radius = 1.41; radius <= 1.9; radius += 0.01) {
+            const current = sampleCraterProfile(crater, angle, radius);
+            assert.ok(Math.abs(current - previous) < 0.5, 'ejecta skirt should feather without a hard edge');
+            previous = current;
+        }
+    }
+
+    const simCrater = generateWorldCraters('south-pole-rim')[0];
+    const originalSimCrater = structuredClone(simCrater);
+    sampleCraterProfile(simCrater, 1.2, 0.9);
+    assert.deepEqual(simCrater, originalSimCrater);
 });
 
 test('procedural detail bake stays cool, varied, and softly normal-mapped', () => {
