@@ -19,6 +19,12 @@ function createRecordingContext() {
         roundRect(x, y, w, h) { record('roundRect', x, y, w, h); },
         arc(x, y, r) { record('arc', x - r, y - r, r * 2, r * 2); },
         ellipse(x, y, rx, ry) { record('ellipse', x - rx, y - ry, rx * 2, ry * 2); },
+        fillText(text, x, y) {
+            shapes.push({
+                kind: 'text', text, baseline: state.textBaseline,
+                x: state.tx + x * state.sx, y: state.ty + y * state.sy,
+            });
+        },
         createLinearGradient() { return gradient; },
         createRadialGradient() { return gradient; },
         createPattern() { return {}; },
@@ -196,6 +202,89 @@ test('deconstruct hover and click target the same complete footprint', async (t)
         x: 800 + (col - (lander.col + 1)) * 56,
         y: 469 + (row - (lander.row + 1)) * 56,
     });
+
+    const inspectFootprints = async () => {
+        globalThis.window = {
+            innerWidth: 1600, innerHeight: 1000, devicePixelRatio: 1, addEventListener() {},
+        };
+        globalThis.document = {
+            createElement: () => ({ getContext: () => createRecordingContext().ctx }),
+        };
+        const { BaseBuilderEngine } = await import('../src/phases/builder.js');
+        const { GameState } = await import('../src/sim/state.js');
+        BaseBuilderEngine.initColony(null, {}, 'standard', false, null);
+        const b = GameState.builder;
+        const lander = b.structures.find((s) => s.id === 'lm-lander');
+        const landmarks = b.structures.filter((s) => s.isLandmark && s.id !== 'lm-lander');
+        b.activeTier = 4;
+        b.revealed.fill(1);
+        b.craters = [];
+        b.anomalies = [];
+        b.supplyPods = [];
+        b.roads = [];
+        b.selectedTool = null;
+        b.camera.zoom = b.camera.targetZoom = 1;
+        b.camera.panX = b.camera.panY = 0;
+        b.zoomAnim = 1;
+        GameState.phase = 'BASE_BUILDER';
+        BaseBuilderEngine.computeView(1600, 1000, 1);
+        const screenPos = (col, row) => ({
+            x: 800 + (col - (lander.col + 1)) * 56,
+            y: 469 + (row - (lander.row + 1)) * 56,
+        });
+        const inspect = (col, row, anchorCol, anchorRow, w, h, color) => {
+            b.hoverTile = { col, row };
+            const { ctx, shapes } = createRecordingContext();
+            BaseBuilderEngine.render(ctx, 1600, 1000, 1, 0);
+            const origin = screenPos(anchorCol, anchorRow);
+            const frame = shapes.find((shape) =>
+                shape.kind === 'strokeRect' && shape.strokeStyle === color &&
+                shape.x === origin.x + 1 && shape.y === origin.y + 1 &&
+                shape.w === w * 56 - 2 && shape.h === h * 56 - 2
+            );
+            assert.ok(frame, `inspect frame for ${col},${row}`);
+            const label = shapes.findLast((shape) =>
+                shape.kind === 'text' && shape.text === BaseBuilderEngine.coordCode(col, row)
+            );
+            assert.ok(label, `coordinate label for ${col},${row}`);
+            const multi = w > 1 || h > 1;
+            const labelOrigin = screenPos(multi ? anchorCol : col, multi ? anchorRow : row);
+            assert.deepEqual(
+                { x: label.x, y: label.y, baseline: label.baseline },
+                { x: labelOrigin.x + 4, y: labelOrigin.y + (multi ? -3 : 3), baseline: multi ? 'bottom' : 'top' }
+            );
+        };
+
+        const structures = [
+            lander,
+            ...['habitat', 'sinterer', 'hydroponics', 'scrubber', 'landing_pad', 'maintenance_bay',
+                'launch_complex', 'silo', 'water_tank', 'o2_tank', 'rover_garage', 'ag_hangar', 'battery']
+                .map((type) => ({ id: 'subject', type, col: 26, row: 28 })),
+            ...landmarks,
+        ];
+        for (const structure of structures) {
+            b.structures = structure === lander ? [lander] : [lander, structure];
+            const w = structure.w || BUILD_CATALOG[structure.type]?.w || 1;
+            const h = structure.h || BUILD_CATALOG[structure.type]?.h || 1;
+            for (const [dx, dy] of [[0, 0], [w - 1, h - 1]]) {
+                const col = structure.col + dx;
+                const row = structure.row + dy;
+                b.selectedStructureId = null;
+                inspect(col, row, structure.col, structure.row, w, h, 'rgba(34, 211, 238, 0.72)');
+                const pos = screenPos(col + 0.5, row + 0.5);
+                BaseBuilderEngine.handleTap(pos.x, pos.y);
+                assert.equal(b.selectedStructureId, structure.id);
+            }
+        }
+
+        b.structures = [lander];
+        b.selectedStructureId = null;
+        b.roads = ['25,30'];
+        inspect(25, 30, 25, 30, 1, 1, 'rgba(168, 162, 150, 0.34)');
+        inspect(24, 30, 24, 30, 1, 1, 'rgba(168, 162, 150, 0.34)');
+        b.anomalies = [{ id: 'wreck', type: 'wreckage', col: 24, row: 30, discovered: true, scanned: true }];
+        inspect(24, 30, 24, 30, 1, 1, 'rgba(16, 185, 129, 0.72)');
+    };
     const highlight = (col, row, valid) => {
         b.hoverTile = { col, row };
         const { ctx, shapes } = createRecordingContext();
@@ -244,4 +333,5 @@ test('deconstruct hover and click target the same complete footprint', async (t)
             assert.ok(b.structures.includes(landmark));
         }
     }
+    await t.test('inspect hover and click resolve the complete structure footprint', inspectFootprints);
 });

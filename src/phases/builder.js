@@ -10844,6 +10844,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             const revealed = isRevealed(col, row);
             const anom = getAnomalyAt(col, row);
             const podHere = getSupplyPodAt(col, row);
+            let coordX = tx + 4;
+            let coordY = ty + 3;
+            let coordBaseline = 'top';
 
             const inBounds = isTileInBounds(col, row, b.activeTier || 1);
             if (!inBounds) {
@@ -11061,20 +11064,28 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         );
                     }
                 } else {
+                    const { w, h } = getFootprintSize(existing, BUILD_CATALOG);
+                    const hx = existing ? existing.col * TILE_SIZE : tx;
+                    const hy = existing ? existing.row * TILE_SIZE : ty;
                     ctx.strokeStyle = existing
                         ? 'rgba(34, 211, 238, 0.72)'
                         : anom && anom.discovered
                             ? 'rgba(16, 185, 129, 0.72)'
                             : 'rgba(168, 162, 150, 0.34)';
                     ctx.lineWidth = 1.3;
-                    ctx.strokeRect(tx + 1, ty + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+                    ctx.strokeRect(hx + 1, hy + 1, w * TILE_SIZE - 2, h * TILE_SIZE - 2);
+                    if (existing && (w > 1 || h > 1)) {
+                        coordX = hx + 4;
+                        coordY = hy - 3;
+                        coordBaseline = 'bottom';
+                    }
                 }
 
             ctx.font = '600 9px "IBM Plex Mono", monospace';
             ctx.fillStyle = 'rgba(235, 231, 223, 0.88)';
             ctx.textAlign = 'left';
-            ctx.textBaseline = 'top';
-            ctx.fillText(coordCode(col, row), tx + 4, ty + 3);
+            ctx.textBaseline = coordBaseline;
+            ctx.fillText(coordCode(col, row), coordX, coordY);
         }
 
         ctx.restore();
