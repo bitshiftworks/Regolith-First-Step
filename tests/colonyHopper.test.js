@@ -14,9 +14,21 @@ test('a colony tick recovers a full Ice Pocket hopper after recalculating budget
 
     const { BaseBuilderEngine } = await import('../src/phases/builder.js');
     const { GameState } = await import('../src/sim/state.js');
+    const { checkFootprintClear } = await import('../src/sim/storage.js');
     BaseBuilderEngine.initColony(null, {}, 'standard', false, null);
     const b = GameState.builder;
-    b.roads = ['31,30', '32,30', '33,30', '34,30', '35,30'];
+    const lander = b.structures.find((s) => s.id === 'lm-lander');
+    assert.equal(lander.w, 2);
+    assert.equal(lander.h, 2);
+    for (let row = lander.row - 3; row < lander.row + 5; row++) {
+        for (let col = lander.col - 3; col < lander.col + 5; col++) {
+            assert.equal(b.revealed[row * b.cols + col], 1);
+        }
+    }
+    assert.equal(checkFootprintClear(31, 30, 1, 1, b).reason, 'OCCUPIED');
+    assert.equal(b.surveyBot.dockedBuildingId, 'lm-lander');
+    assert.equal(b.cargoRover.dockedBuildingId, 'lm-lander');
+    b.roads = ['32,30', '33,30', '34,30', '35,30'];
     b.craters = [];
     b.anomalies = [{ type: 'ice', col: 36, row: 31, discovered: true }];
     const scrubber = {

@@ -45,7 +45,7 @@ test('Water shortage dispatches Ice at 2.5 t and prioritizes it, only with Ice h
     resources.regolith = 0;
     const ice = { id: 'ice', type: 'scrubber', col: 31, row: 30, connectedToHub: true, hopper: { ice: 2.5 } };
     const regolith = { id: 'reg', type: 'sinterer', col: 31, row: 31, connectedToHub: true, hopper: { regolith: 12 } };
-    const builder = { structures: [regolith, ice], resources, roads: ['30,30'], landerCol: 30, landerRow: 30 };
+    const builder = { structures: [regolith, ice], resources, roads: ['32,30'], landerCol: 30, landerRow: 30 };
     assert.equal(findBestHaulJob(builder, { col: 30, row: 30 }).structId, 'ice');
     ice.hopper.ice = 2.49;
     assert.equal(findBestHaulJob(builder, { col: 30, row: 30 }).structId, 'reg');
@@ -58,7 +58,7 @@ test('ordinary dispatch threshold and rover capacity remain unchanged', () => {
     const resources = fullResources();
     resources.regolith = 0;
     const s = { id: 'reg', type: 'sinterer', col: 31, row: 30, connectedToHub: true, hopper: { regolith: 5.99 } };
-    const builder = { structures: [s], resources, roads: ['30,30'], landerCol: 30, landerRow: 30 };
+    const builder = { structures: [s], resources, roads: ['32,30'], landerCol: 30, landerRow: 30 };
     assert.equal(findBestHaulJob(builder, { col: 30, row: 30 }), null);
     s.hopper.regolith = 6;
     assert.equal(findBestHaulJob(builder, { col: 30, row: 30 }).structId, 'reg');
@@ -71,6 +71,22 @@ test('dock selection prefers cardinal roads, with diagonal fallback', () => {
     const s = { col: 30, row: 30, w: 2, h: 2 };
     assert.deepEqual(pickRoadDockTile(s, 29, 29, new Set(['29,29', '32,30'])), { col: 32, row: 30 });
     assert.deepEqual(pickRoadDockTile(s, 29, 29, new Set(['29,29'])), { col: 29, row: 29 });
+});
+
+test('Lander docking ignores footprint roads and chooses an exterior cardinal tile', () => {
+    const lander = { id: 'lm-lander', type: 'lander', col: 30, row: 30, w: 2, h: 2 };
+    const dock = pickRoadDockTile(
+        lander,
+        30,
+        30,
+        new Set(['31,30', '32,30', '29,29'])
+    );
+    assert.deepEqual(dock, { col: 32, row: 30 });
+
+    const fallback = pickRoadDockTile(lander, 30, 30, new Set(['31,30']));
+    assert.ok(
+        fallback.col < 30 || fallback.col >= 32 || fallback.row < 30 || fallback.row >= 32
+    );
 });
 
 test('unknown docked states normalize while valid active and fault states survive', () => {

@@ -218,15 +218,44 @@ export function tickRemoteHoppers(builder, simHours) {
  */
 export function pickRoadDockTile(struct, fromCol, fromRow, roadSet, catalog = {}) {
     if (!struct) return { col: fromCol, row: fromRow };
-    const adjKeys = getStructureAdjacentRoadKeys(struct, roadSet, catalog);
+    const { w, h } = getFootprintSize(struct, catalog);
+    const isLander = struct.type === 'lander' || struct.id === 'lm-lander';
+    const adjKeys = getStructureAdjacentRoadKeys(struct, roadSet, catalog).filter((key) => {
+        if (!isLander) return true;
+        const point = parseRoadKey(key);
+        if (!point) return false;
+        const { col, row } = point;
+        return (
+            col < struct.col ||
+            col >= struct.col + w ||
+            row < struct.row ||
+            row >= struct.row + h
+        );
+    });
     if (adjKeys.length === 0) {
+        if (isLander) {
+            const approaches = [];
+            for (let dx = 0; dx < w; dx++) {
+                approaches.push({ col: struct.col + dx, row: struct.row - 1 });
+                approaches.push({ col: struct.col + dx, row: struct.row + h });
+            }
+            for (let dy = 0; dy < h; dy++) {
+                approaches.push({ col: struct.col - 1, row: struct.row + dy });
+                approaches.push({ col: struct.col + w, row: struct.row + dy });
+            }
+            approaches.sort(
+                (a, b) =>
+                    Math.abs(a.col - fromCol) + Math.abs(a.row - fromRow) -
+                    (Math.abs(b.col - fromCol) + Math.abs(b.row - fromRow))
+            );
+            return approaches[0];
+        }
         return { col: struct.col, row: struct.row };
     }
 
     let best = null;
     let bestDist = Infinity;
     let bestDiagonal = true;
-    const { w, h } = getFootprintSize(struct, catalog);
     for (let i = 0; i < adjKeys.length; i++) {
         const pt = parseRoadKey(adjKeys[i]);
         if (!pt) continue;
@@ -313,13 +342,23 @@ export function findNearestDropoff(
 
     if (best) return best;
 
-    return {
-        structId: 'lm-lander',
-        structType: 'lander',
+    const lander = {
+        id: 'lm-lander',
+        type: 'lander',
         col: landerCol,
         row: landerRow,
-        centerCol: landerCol + 0.5,
-        centerRow: landerRow + 0.5,
+        w: 2,
+        h: 2,
+    };
+    const dock = pickRoadDockTile(lander, fromCol, fromRow, roadSet, catalog);
+    const { w, h } = getFootprintSize(lander, catalog);
+    return {
+        structId: lander.id,
+        structType: lander.type,
+        col: dock.col,
+        row: dock.row,
+        centerCol: lander.col + w * 0.5,
+        centerRow: lander.row + h * 0.5,
     };
 }
 

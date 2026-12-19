@@ -17,7 +17,17 @@ export const ActiveSave = (function createActiveSave() {
   const STORAGE_KEY = 'regolith_first_step_active_save_v2';
   const SLOT_INDEX_KEY = 'regolith_first_step_slot_index_v1';
   const SLOT_KEY_PREFIX = 'regolith_first_step_slot_';
+  const SAVE_VERSION = 3;
+  const SAVE_STATUS = {
+    CURRENT: 'current',
+    RESET_REQUIRED: 'reset_required',
+    INVALID: 'invalid',
+    MISSING: 'missing',
+  };
   let lastSavedAtMs = 0;
+  let lastSaveStatus = SAVE_STATUS.MISSING;
+  let legacySaveDetected = false;
+  let freshLZ01StartedAfterLegacy = false;
 
   const handlers = {
     resetAutoSaveTimer: null,
@@ -40,12 +50,40 @@ export const ActiveSave = (function createActiveSave() {
     return `T+${pad(hrs)}:${pad(mins)}:${pad(secs)}.${tenths}`;
   }
 
+  function getSaveStatus(data) {
+    if (!data || typeof data !== 'object') return SAVE_STATUS.INVALID;
+    if (data.version === 2) return SAVE_STATUS.RESET_REQUIRED;
+    if (data.version !== SAVE_VERSION) return SAVE_STATUS.INVALID;
+    if (!PHASES.includes(data.phase) || data.phase === 'ORBIT_SELECT') {
+      return SAVE_STATUS.INVALID;
+    }
+    return LANDING_ZONES.some((z) => z.id === data.committedSiteId)
+      ? SAVE_STATUS.CURRENT
+      : SAVE_STATUS.INVALID;
+  }
+
   function validateSaveData(data) {
-    if (!data || data.version !== 2) return null;
-    if (!PHASES.includes(data.phase) || data.phase === 'ORBIT_SELECT') return null;
+    const status = getSaveStatus(data);
+    lastSaveStatus = status;
+    if (status === SAVE_STATUS.RESET_REQUIRED) legacySaveDetected = true;
+    if (status !== SAVE_STATUS.CURRENT) return null;
     const site = LANDING_ZONES.find((z) => z.id === data.committedSiteId);
-    if (!site) return null;
     return { data, site };
+  }
+
+  function getActiveSaveStatus() {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        lastSaveStatus = SAVE_STATUS.MISSING;
+        return lastSaveStatus;
+      }
+      validateSaveData(JSON.parse(raw));
+      return lastSaveStatus;
+    } catch {
+      lastSaveStatus = SAVE_STATUS.INVALID;
+      return lastSaveStatus;
+    }
   }
 
   function canSaveCurrentRun() {
@@ -57,7 +95,24 @@ export const ActiveSave = (function createActiveSave() {
     if (GameState.builder.lifeSupport && GameState.builder.lifeSupport.colonyLost) {
       return false;
     }
+    if (
+      getActiveSaveStatus() === SAVE_STATUS.RESET_REQUIRED &&
+      legacySaveDetected &&
+      !freshLZ01StartedAfterLegacy
+    ) {
+      return false;
+    }
     return true;
+  }
+
+  function markFreshLZ01Started(siteId) {
+    if (
+      siteId === 'south-pole-rim' &&
+      getActiveSaveStatus() === SAVE_STATUS.RESET_REQUIRED &&
+      legacySaveDetected
+    ) {
+      freshLZ01StartedAfterLegacy = true;
+    }
   }
 
   function serialize() {
@@ -68,7 +123,7 @@ export const ActiveSave = (function createActiveSave() {
     const site = GameState.committedSite || LANDING_ZONES[0];
 
     return {
-      version: 2,
+      version: SAVE_VERSION,
       savedAtISO: new Date().toISOString(),
       phase: GameState.phase,
       selectedSiteId: GameState.selectedSiteId || site.id,
@@ -667,9 +722,20 @@ export const ActiveSave = (function createActiveSave() {
       }
     }
 
-    if (opts.syncAutosave) {
+    const activeSaveStatus = opts.syncAutosave ? getActiveSaveStatus() : SAVE_STATUS.MISSING;
+    if (
+      opts.syncAutosave &&
+      !(
+        activeSaveStatus === SAVE_STATUS.RESET_REQUIRED &&
+        legacySaveDetected &&
+        !freshLZ01StartedAfterLegacy
+      )
+    ) {
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        lastSaveStatus = SAVE_STATUS.CURRENT;
+        legacySaveDetected = false;
+        freshLZ01StartedAfterLegacy = false;
       } catch {
         // Non-fatal if quota is tight
       }
@@ -712,6 +778,9 @@ export const ActiveSave = (function createActiveSave() {
       const saveReason = reason || 'manual';
       const serializedPayload = JSON.stringify(payload);
       window.localStorage.setItem(STORAGE_KEY, serializedPayload);
+      lastSaveStatus = SAVE_STATUS.CURRENT;
+      legacySaveDetected = false;
+      freshLZ01StartedAfterLegacy = false;
       lastSavedAtMs = performance.now();
       if (handlers.resetAutoSaveTimer) handlers.resetAutoSaveTimer();
       const site = GameState.committedSite || LANDING_ZONES[0];
@@ -761,7 +830,10 @@ export const ActiveSave = (function createActiveSave() {
 
   function resume() {
     const data = load();
-    if (!data) return false;
+    if (!data) {
+      getActiveSaveStatus();
+      return false;
+    }
     return hydrate(data, { sourceLabel: 'Autosave', syncAutosave: false });
   }
 
@@ -852,6 +924,17 @@ export const ActiveSave = (function createActiveSave() {
     }
   }
 
+  function getSlotSaveStatus(slotId) {
+    try {
+      const id = sanitizeSlotId(slotId);
+      if (!id) return SAVE_STATUS.MISSING;
+      const raw = window.localStorage.getItem(`${SLOT_KEY_PREFIX}${id}`);
+      return raw ? getSaveStatus(JSON.parse(raw)) : SAVE_STATUS.MISSING;
+    } catch {
+      return SAVE_STATUS.INVALID;
+    }
+  }
+
   function loadSlot(slotId) {
     const id = sanitizeSlotId(slotId);
     const data = readSlotData(id);
@@ -917,7 +1000,11 @@ export const ActiveSave = (function createActiveSave() {
       const parsed = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;
       const checked = validateSaveData(parsed);
       if (!checked) {
-        console.warn('[REGOLITH IMPORT] Invalid or incompatible save file.');
+        console.warn(
+          lastSaveStatus === SAVE_STATUS.RESET_REQUIRED
+            ? '[REGOLITH IMPORT] Pre-P5 v2 save requires a fresh LZ-01 colony; source was left unchanged.'
+            : '[REGOLITH IMPORT] Invalid or incompatible save file.'
+        );
         return false;
       }
       if (opts.slotId || opts.saveAsSlot) {
@@ -935,6 +1022,7 @@ export const ActiveSave = (function createActiveSave() {
         syncAutosave: true,
       });
     } catch (err) {
+      lastSaveStatus = SAVE_STATUS.INVALID;
       console.warn('[REGOLITH IMPORT] Failed to parse JSON:', err);
       return false;
     }
@@ -972,6 +1060,10 @@ export const ActiveSave = (function createActiveSave() {
     STORAGE_KEY,
     handlers,
     canSaveCurrentRun,
+    getActiveSaveStatus,
+    getSlotSaveStatus,
+    getLastSaveStatus: () => lastSaveStatus,
+    markFreshLZ01Started,
     hasSave,
     save,
     load,

@@ -80,14 +80,15 @@ export function getStructureAdjacentRoadKeys(struct, roadSet, catalog) {
 }
 
 /**
- * True if any tile of the structure lies within Manhattan distance 4 of the Landing Core.
+ * True if any tile of the structure lies within Chebyshev distance 4 of the Hub footprint.
  * Keeps Tier 1 starter deployments powered and prevents softlocks before roads unlock.
  */
-export function isInCoreUmbilical(struct, landerCol, landerRow, catalog) {
+export function isInCoreUmbilical(struct, landerCol, landerRow, catalog, landerW = 2, landerH = 2) {
     const fp = getStructureFootprintTiles(struct, catalog);
     for (let i = 0; i < fp.length; i++) {
-        const dist = Math.abs(fp[i].col - landerCol) + Math.abs(fp[i].row - landerRow);
-        if (dist <= CORE_UMBILICAL_RADIUS) return true;
+        const dx = Math.max(landerCol - fp[i].col, 0, fp[i].col - (landerCol + landerW - 1));
+        const dy = Math.max(landerRow - fp[i].row, 0, fp[i].row - (landerRow + landerH - 1));
+        if (Math.max(dx, dy) <= CORE_UMBILICAL_RADIUS) return true;
     }
     return false;
 }
@@ -198,6 +199,8 @@ export function rebuildLogisticsGraph(builder, catalog = {}) {
             type: 'lander',
             col: landerCol,
             row: landerRow,
+            w: 2,
+            h: 2,
         };
 
     const hubQueue = [];
@@ -319,7 +322,14 @@ export function rebuildLogisticsGraph(builder, catalog = {}) {
 
     for (let i = 0; i < structures.length; i++) {
         const s = structures[i];
-        const inUmbilical = isInCoreUmbilical(s, landerCol, landerRow, catalog);
+        const inUmbilical = isInCoreUmbilical(
+            s,
+            landerCol,
+            landerRow,
+            catalog,
+            landerStruct.w || 2,
+            landerStruct.h || 2
+        );
         const adjKeys = getStructureAdjacentRoadKeys(s, roadSet, catalog);
 
         let connectedToHub = inUmbilical;
@@ -485,6 +495,24 @@ export function findRoverPath(startCol, startRow, goalCol, goalRow, builder) {
     const structures = Array.isArray(builder && builder.structures) ? builder.structures : [];
     const landerCol = typeof builder.landerCol === 'number' ? builder.landerCol : 30;
     const landerRow = typeof builder.landerRow === 'number' ? builder.landerRow : 30;
+    const lander = structures.find((s) => s && s.type === 'lander') || {
+        col: landerCol,
+        row: landerRow,
+        w: 2,
+        h: 2,
+    };
+    const landerW = lander.w || 2;
+    const landerH = lander.h || 2;
+    const startInsideLander =
+        sc >= lander.col &&
+        sc < lander.col + landerW &&
+        sr >= lander.row &&
+        sr < lander.row + landerH;
+    const isInsideLander = (col, row) =>
+        col >= lander.col &&
+        col < lander.col + landerW &&
+        row >= lander.row &&
+        row < lander.row + landerH;
 
     // Mark every occupied footprint tile of blocking structures
     const blockedStructTiles = new Set();
@@ -503,6 +531,7 @@ export function findRoverPath(startCol, startRow, goalCol, goalRow, builder) {
     const total = cols * rows;
     const startIdx = sr * cols + sc;
     const goalIdx = gr * cols + gc;
+    if (isInsideLander(gc, gr) && startIdx !== goalIdx) return [];
 
     const gScore = new Float32Array(total);
     gScore.fill(Infinity);
@@ -512,6 +541,7 @@ export function findRoverPath(startCol, startRow, goalCol, goalRow, builder) {
 
     const isHardObstacle = (c, r) => {
         const idx = r * cols + c;
+        if (isInsideLander(c, r)) return !startInsideLander;
         if (idx === startIdx || idx === goalIdx) return false;
         return blockedStructTiles.has(idx) || isTileBlockedByCrater(c, r, craters);
     };
@@ -524,7 +554,7 @@ export function findRoverPath(startCol, startRow, goalCol, goalRow, builder) {
         if (idx !== goalIdx && isTileBlockedByCrater(c, r, craters)) {
             return (diag ? 64.0 : 45.0) * OBSTACLE_COST_SCALE;
         }
-        const onRoad = roadSet.has(makeRoadKey(c, r)) || (c === landerCol && r === landerRow);
+        const onRoad = roadSet.has(makeRoadKey(c, r)) || isInsideLander(c, r);
         if (onRoad) {
             return diag ? 1.414 : 1.0;
         }
@@ -600,6 +630,15 @@ export function findRoverPath(startCol, startRow, goalCol, goalRow, builder) {
             const nc = cc + dc;
             const nr = cr + dr;
             if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+            const currentInsideLander = isInsideLander(cc, cr);
+            const nextInsideLander = isInsideLander(nc, nr);
+            if (
+                (nextInsideLander && !startInsideLander) ||
+                (startInsideLander && !currentInsideLander && nextInsideLander) ||
+                (startInsideLander && currentInsideLander && diag)
+            ) {
+                continue;
+            }
             const nIdx = nr * cols + nc;
             if (closed[nIdx]) continue;
 

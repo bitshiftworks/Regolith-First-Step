@@ -4906,18 +4906,30 @@ export const UIController = (function createUIController() {
         const isModalOpen = () => !overlay.classList.contains('is-hidden');
 
         const renderSlots = () => {
+            const activeSaveStatus = ActiveSave.getActiveSaveStatus();
             const canSave = ActiveSave.canSaveCurrentRun();
             if (btnCreate) btnCreate.disabled = !canSave;
             if (inputLabel) inputLabel.disabled = !canSave;
             if (btnExportCur) btnExportCur.disabled = !canSave && !ActiveSave.hasSave();
 
             if (elHint) {
-                elHint.textContent = canSave
+                elHint.textContent = activeSaveStatus === 'reset_required'
+                    ? 'Your pre-P5 v2 autosave is preserved. Start a fresh LZ-01 colony to create a compatible v3 save; legacy data will not be migrated.'
+                    : canSave
                     ? 'Saves the current expedition to a dedicated slot without overwriting other campaigns.'
                     : 'Start or load an expedition to create a new save slot. You can still load or import saved runs below.';
             }
 
             const rows = [];
+
+            if (activeSaveStatus === 'reset_required') {
+                rows.push(`
+                  <div class="slots-empty" role="status">
+                    <strong>PRE-P5 SAVE PRESERVED</strong><br>
+                    This v2 colony cannot be loaded safely with the 2x2 Lander. It has not been changed. Start a fresh LZ-01 colony to create a v3 save.
+                  </div>
+                `);
+            }
 
             const auto = ActiveSave.load();
             if (auto) {
@@ -5077,9 +5089,12 @@ export const UIController = (function createUIController() {
                 if (ok) {
                     closeModal();
                 } else {
+                    const resetRequired = ActiveSave.getLastSaveStatus() === 'reset_required';
                     GameState.showToast(
-                        'IMPORT FAILED',
-                        'Selected file is not a valid Regolith v2 save snapshot.',
+                        resetRequired ? 'PRE-P5 SAVE NOT IMPORTED' : 'IMPORT FAILED',
+                        resetRequired
+                            ? 'This v2 snapshot was left unchanged. Start a fresh LZ-01 colony for P5.'
+                            : 'Selected file is not a valid Regolith v3 save snapshot.',
                         'amber',
                         4.5
                     );
@@ -5094,7 +5109,16 @@ export const UIController = (function createUIController() {
             const slotId = btn.dataset.slotId;
 
             if (action === 'load-auto') {
-                if (ActiveSave.resume()) closeModal();
+                if (ActiveSave.resume()) {
+                    closeModal();
+                } else if (ActiveSave.getLastSaveStatus() === 'reset_required') {
+                    GameState.showToast(
+                        'PRE-P5 SAVE PRESERVED',
+                        'This v2 colony cannot be migrated safely. Start a fresh LZ-01 colony for P5.',
+                        'amber',
+                        5.0
+                    );
+                }
                 return;
             }
             if (action === 'export-auto') {
@@ -5105,7 +5129,16 @@ export const UIController = (function createUIController() {
             if (!slotId) return;
 
             if (action === 'load') {
-                if (ActiveSave.loadSlot(slotId)) closeModal();
+                if (ActiveSave.loadSlot(slotId)) {
+                    closeModal();
+                } else if (ActiveSave.getSlotSaveStatus(slotId) === 'reset_required') {
+                    GameState.showToast(
+                        'PRE-P5 SAVE PRESERVED',
+                        'This v2 snapshot cannot be migrated safely. Start a fresh LZ-01 colony for P5.',
+                        'amber',
+                        5.0
+                    );
+                }
             } else if (action === 'overwrite') {
                 const existing = ActiveSave.listSlots().find((s) => s.id === slotId);
                 const meta = ActiveSave.saveToSlot(slotId, existing ? existing.label : '');
@@ -5252,6 +5285,7 @@ export const UIController = (function createUIController() {
             }
 
             setCloudAccountStatus(`SIGNED IN AS ${profile.gamertag || user.displayName || user.uid}`);
+            ActiveSave.getActiveSaveStatus();
             const cloudSave = await CloudSave.readCloudSave(user.uid);
             const localSave = ActiveSave.load();
 
@@ -5281,10 +5315,20 @@ export const UIController = (function createUIController() {
             }
             CloudSave.setReady(user.uid);
         } catch (error) {
-            setCloudAccountStatus(
-                `CLOUD ERROR: ${error.message || String(error)}`,
-                true
-            );
+            if (ActiveSave.getLastSaveStatus() === 'reset_required') {
+                setCloudAccountStatus('PRE-P5 SAVE · FRESH LZ-01 COLONY REQUIRED', true);
+                GameState.showToast(
+                    'PRE-P5 SAVE PRESERVED',
+                    'A v2 cloud snapshot cannot be migrated safely. Start a fresh LZ-01 colony for P5.',
+                    'amber',
+                    5.0
+                );
+            } else {
+                setCloudAccountStatus(
+                    `CLOUD ERROR: ${error.message || String(error)}`,
+                    true
+                );
+            }
         }
     }
 

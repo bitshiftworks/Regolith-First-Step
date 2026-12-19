@@ -60,6 +60,7 @@ import {
     tickRemoteHoppers,
     findNearestDropoff,
     findBestHaulJob,
+    pickRoadDockTile,
     loadFromHopper,
     unloadCargoToColony,
 } from '../sim/haulage.js';
@@ -239,9 +240,54 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         };
     }
 
-    function getLanderCenter() {
+    function getLanderStructure() {
         const b = GameState.builder;
-        return tileCenter(b.landerCol, b.landerRow);
+        return (
+            (Array.isArray(b.structures) && b.structures.find((s) => s && s.type === 'lander')) || {
+                id: 'lm-lander',
+                type: 'lander',
+                col: b.landerCol,
+                row: b.landerRow,
+                w: 2,
+                h: 2,
+            }
+        );
+    }
+
+    function isLanderTile(col, row) {
+        const lander = getLanderStructure();
+        const { w, h } = getFootprintSize(lander, BUILD_CATALOG);
+        return (
+            col >= lander.col &&
+            col < lander.col + w &&
+            row >= lander.row &&
+            row < lander.row + h
+        );
+    }
+
+    function getLanderFootprintDistance(col, row) {
+        const lander = getLanderStructure();
+        const { w, h } = getFootprintSize(lander, BUILD_CATALOG);
+        const dx = Math.max(lander.col - col, 0, col - (lander.col + w - 1));
+        const dy = Math.max(lander.row - row, 0, row - (lander.row + h - 1));
+        return Math.max(dx, dy);
+    }
+
+    function getLanderCenter() {
+        const lander = getLanderStructure();
+        const { w, h } = getFootprintSize(lander, BUILD_CATALOG);
+        return getFootprintCenterPx(lander.col, lander.row, w, h, TILE_SIZE);
+    }
+
+    function getLanderDockTile(fromCol, fromRow) {
+        const b = GameState.builder;
+        return pickRoadDockTile(
+            getLanderStructure(),
+            fromCol,
+            fromRow,
+            new Set(Array.isArray(b.roads) ? b.roads : []),
+            BUILD_CATALOG
+        );
     }
 
     function getEffectiveZoom() {
@@ -615,7 +661,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         for (let i = 0; i < 95; i++) {
             const c = Math.floor(rand() * b.cols);
             const r = Math.floor(rand() * b.rows);
-            if (Math.max(Math.abs(c - b.landerCol), Math.abs(r - b.landerRow)) <= 2) continue;
+            if (getLanderFootprintDistance(c, r) <= 2) continue;
             if (isCraterTile(c, r, true)) continue;
             const bx = TERRAIN_PAD + (c + 0.2 + rand() * 0.6) * TILE_SIZE;
             const by = TERRAIN_PAD + (r + 0.2 + rand() * 0.6) * TILE_SIZE;
@@ -641,8 +687,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         }
 
         // Descent thruster radial blast scour & footpad compression rings around Lunar Lander Hub
-        const hubX = TERRAIN_PAD + (b.landerCol + 0.5) * TILE_SIZE;
-        const hubY = TERRAIN_PAD + (b.landerRow + 0.5) * TILE_SIZE;
+        const hub = getLanderCenter();
+        const hubX = TERRAIN_PAD + hub.x;
+        const hubY = TERRAIN_PAD + hub.y;
         const blastR = TILE_SIZE * 1.35;
         const blastGrad = tctx.createRadialGradient(hubX, hubY, 8, hubX, hubY, blastR);
         blastGrad.addColorStop(0, 'rgba(10, 10, 11, 0.72)');
@@ -732,7 +779,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         if (isCraterTile(col, row) || getAnomalyAt(col, row)) {
             return { ok: false, reason: 'CRATER / OBSTRUCTED' };
         }
-        const landerDist = Math.max(Math.abs(col - b.landerCol), Math.abs(row - b.landerRow));
+        const landerDist = getLanderFootprintDistance(col, row);
         if (landerDist < MTV_CONFIG.minLanderDist) {
             return {
                 ok: false,
@@ -777,13 +824,22 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const queue = [];
 
         // Start BFS from any Sintered Road tile cardinally adjacent to the Lunar Lander Hub
-        for (let i = 0; i < dirs.length; i++) {
-            const nc = b.landerCol + dirs[i][0];
-            const nr = b.landerRow + dirs[i][1];
-            const key = roadKey(nc, nr);
-            if (roadSet.has(key) && !visited.has(key)) {
-                visited.add(key);
-                queue.push([nc, nr]);
+        const lander = getLanderStructure();
+        const { w, h } = getFootprintSize(lander, BUILD_CATALOG);
+        for (let dy = 0; dy < h; dy++) {
+            for (let dx = 0; dx < w; dx++) {
+                const fc = lander.col + dx;
+                const fr = lander.row + dy;
+                for (let i = 0; i < dirs.length; i++) {
+                    const nc = fc + dirs[i][0];
+                    const nr = fr + dirs[i][1];
+                    if (isLanderTile(nc, nr)) continue;
+                    const key = roadKey(nc, nr);
+                    if (roadSet.has(key) && !visited.has(key)) {
+                        visited.add(key);
+                        queue.push([nc, nr]);
+                    }
+                }
             }
         }
 
@@ -1291,8 +1347,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 const r = 1 + Math.floor(rand() * (b.rows - 2));
                 if (getTileUnlockTier(c, r) !== quota.tier) continue;
 
-                // Keep outside initial 7x7 revealed Lander zone (dist >= 4)
-                const cheb = Math.max(Math.abs(c - b.landerCol), Math.abs(r - b.landerRow));
+                // Keep outside the starter exclusion zone around the full Hub footprint.
+                const cheb = getLanderFootprintDistance(c, r);
                 if (cheb < 4) continue;
 
                 // Never spawn inside a crater mask
@@ -1547,7 +1603,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 [lc + 3, lr - 3],
             ];
         } else {
-            // Initial Launch #1 Standard Drop lands on outer edge of initial 7x7 revealed sector
+            // Initial Launch #1 Standard Drop lands on the outer edge of the 8x8 reveal.
             candidates = [
                 [lc - 3, lr - 3],
                 [lc + 3, lr - 3],
@@ -1636,7 +1692,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             );
         }
 
-        const hubPos = tileCenter(b.landerCol, b.landerRow);
+        const hubPos = getLanderCenter();
         if (!isInitial) {
             b.ripples.push({
                 x: hubPos.x,
@@ -1653,7 +1709,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const b = GameState.builder;
         // Reveal a 3x3 ring around pod landing tile so distant pods are always visible
         revealSquare(col, row, 1);
-        const chebDist = Math.max(Math.abs(col - b.landerCol), Math.abs(row - b.landerRow));
+        const chebDist = getLanderFootprintDistance(col, row);
         const adjacentToLander = chebDist <= 1;
         const summary = summarizePayload(payload);
 
@@ -2235,7 +2291,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         clampCameraPan();
         computeView(viewW, viewH, viewDpr);
 
-        const hubPos = tileCenter(b.landerCol, b.landerRow);
+        const hubPos = getLanderCenter();
         b.ripples.push({ x: hubPos.x, y: hubPos.y, age: 0, maxAge: 1.8, color: '#a78bfa' });
         AudioFX.playAllRestored();
 
@@ -2657,6 +2713,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         b.initialized = true;
         b.siteId = site ? site.id : 'south-pole-rim';
+        ActiveSave.markFreshLZ01Started(b.siteId);
         b.activeTier = 1;
         b.cols = WORLD_SIZE;
         b.rows = WORLD_SIZE;
@@ -2774,7 +2831,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         b.selectedStructureId = null;
 
-        // Initialize 20x20 Fog of War, prepped tile flags & procedural anomalies outside initial 7x7 Lander zone
+        // Initialize the 20x20 grid and anomalies outside the symmetric 8x8 Hub reveal.
         b.revealed = new Uint8Array(b.cols * b.rows);
         b.tiles = Array.from({ length: b.cols * b.rows }, () => ({ isPrepped: false }));
         b.sitePrepJobs = [];
@@ -2786,12 +2843,14 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         b.roads = [];
         b.supplyPods = [];
         b.podMarkers = [];
-        // Reveal exact 7x7 square around Lander
-        revealSquare(b.landerCol, b.landerRow, 3);
+        // Union of radius-3 squares around each Hub tile forms the symmetric 8x8 reveal.
+        getOccupiedTiles(b.landerCol, b.landerRow, 2, 2).forEach(({ col, row }) => {
+            revealSquare(col, row, 3);
+        });
 
-        // Core landmarks inside initial 7x7 revealed zone
+        // Core landmarks inside initial 8x8 revealed zone
         b.structures = [
-            { id: 'lm-lander', type: 'lander', col: b.landerCol, row: b.landerRow, isLandmark: true, label: 'LUNAR LANDER HUB' },
+            { id: 'lm-lander', type: 'lander', col: b.landerCol, row: b.landerRow, w: 2, h: 2, isLandmark: true, label: 'LUNAR LANDER HUB' },
             { id: 'lm-miner', type: 'mining-bot', col: b.landerCol - 2, row: b.landerRow + 2, isLandmark: true, label: 'MINING BOT (MNR-01)' },
             { id: 'lm-comms', type: 'comms-dish', col: b.landerCol + 2, row: b.landerRow - 2, isLandmark: true, label: 'HIGH-GAIN COMMS (HGA-04)' },
         ];
@@ -2817,7 +2876,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         // Initialize SRV-02 stowed inside the Lander's integrated shelter.
         const botParkCol = b.landerCol;
         const botParkRow = b.landerRow;
-        const botStart = tileCenter(botParkCol, botParkRow);
+        const botStart = getLanderCenter();
         b.surveyBot = {
             x: botStart.x,
             y: botStart.y,
@@ -2853,7 +2912,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         const cargoParkCol = b.landerCol;
         const cargoParkRow = b.landerRow;
-        const cargoStart = tileCenter(cargoParkCol, cargoParkRow);
+        const cargoStart = getLanderCenter();
         b.cargoFleetOwned = 0;
         b.cargoRovers = [];
         b.cargoRover = {
@@ -3538,8 +3597,17 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     function getShelterPosition(shelterId) {
         const shelter = getShelter(shelterId) || getShelter(LANDER_SHELTER_ID);
-        const pos = tileCenter(shelter.col, shelter.row);
+        const pos = shelter.isLander
+            ? getLanderCenter()
+            : tileCenter(shelter.col, shelter.row);
         return { col: shelter.col, row: shelter.row, x: pos.x, y: pos.y };
+    }
+
+    function getShelterApproach(shelter, fromCol, fromRow) {
+        if (shelter && shelter.isLander) {
+            return getLanderDockTile(fromCol, fromRow);
+        }
+        return { col: shelter.col, row: shelter.row };
     }
 
     function snapRoverIntoShelter(adapter, shelterId, emergency = false) {
@@ -3597,11 +3665,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     function setRoverReturnTarget(adapter, returnState = 'RETURNING') {
         const shelter = chooseShelterForReturn(adapter);
-        const position = getShelterPosition(shelter.id);
+        const approach = getShelterApproach(shelter, adapter.rover.col, adapter.rover.row);
         adapter.dockedBuildingId = null;
         adapter.rover.dockTargetBuildingId = shelter.id;
-        adapter.rover.targetCol = position.col;
-        adapter.rover.targetRow = position.row;
+        adapter.rover.targetCol = approach.col;
+        adapter.rover.targetRow = approach.row;
         adapter.rover.path = [];
         adapter.rover.pathTargetKey = '';
         adapter.state = returnState;
@@ -3610,10 +3678,16 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     function ensureRoverDockTarget(adapter) {
         const target = getShelter(adapter.rover.dockTargetBuildingId);
+        const targetIsInvalid = target &&
+            target.isLander &&
+            (!Number.isFinite(adapter.rover.targetCol) ||
+                !Number.isFinite(adapter.rover.targetRow) ||
+                isLanderTile(adapter.rover.targetCol, adapter.rover.targetRow));
         if (
             target &&
             isShelterOnline(target.id) &&
             hasOpenShelterBay(target, adapter.rover)
+            && !targetIsInvalid
         ) {
             return target;
         }
@@ -3639,7 +3713,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             const tileDistance = Math.hypot(waypoint.col - fromCol, waypoint.row - fromRow);
             const onRoad =
                 hasRoadAt(fromCol, fromRow) ||
-                (fromCol === b.landerCol && fromRow === b.landerRow);
+                isLanderTile(fromCol, fromRow);
             const speedMult = (onRoad ? 2.5 : 1) * fleetMult;
             elapsedSeconds += (tileDistance * TILE_SIZE) / (baseSpeedPx * speedMult);
             fromCol = waypoint.col;
@@ -3666,10 +3740,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     function getReturnDrainEstimate(adapter, baseSpeedPx, loadFraction) {
         const shelter = chooseShelterForReturn(adapter);
+        const approach = getShelterApproach(shelter, adapter.rover.col, adapter.rover.row);
         return estimateRoverTravelDrain(
             adapter,
-            shelter.col,
-            shelter.row,
+            approach.col,
+            approach.row,
             baseSpeedPx,
             loadFraction
         );
@@ -4180,8 +4255,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             return false;
         }
 
-        const podInSafeZone =
-            Math.max(Math.abs(pod.col - b.landerCol), Math.abs(pod.row - b.landerRow)) <= 2;
+        const podInSafeZone = getLanderFootprintDistance(pod.col, pod.row) <= 2;
         if (sf && sf.state === 'ACTIVE' && !podInSafeZone) {
             AudioFX.playAlert();
             GameState.showToast(
@@ -4414,8 +4488,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             return;
         }
 
-        const targetInSafeZone =
-            Math.max(Math.abs(col - b.landerCol), Math.abs(row - b.landerRow)) <= 2;
+        const targetInSafeZone = getLanderFootprintDistance(col, row) <= 2;
         if (sf.state === 'ACTIVE' && !targetInSafeZone) {
             AudioFX.playAlert();
             GameState.showToast(
@@ -5580,6 +5653,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 rover.pathTargetKey = pathKey;
                 roverPathLayouts.set(rover, roverLayoutKey);
             }
+            if (rover.path.length === 0) return false;
 
             const wp = rover.path.length > 0 ? rover.path[0] : { col: targetCol, row: targetRow };
             const isFinalWp = rover.path.length <= 1;
@@ -5591,7 +5665,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             const prevRow = rover.row;
             const onRoad =
                 hasRoadAt(rover.col, rover.row) ||
-                (rover.col === b.landerCol && rover.row === b.landerRow);
+                isLanderTile(rover.col, rover.row);
             rover.onRoad = onRoad;
             const fleetMult = 1 + (b.roverUpgradeTier || 0) * 0.2;
             const speedMult = (onRoad ? 2.5 : 1.0) * fleetMult;
@@ -5755,7 +5829,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         } else if (bot.state === 'RETURNING') {
             const adapter = createRoverAdapter('survey', bot);
             const shelter = ensureRoverDockTarget(adapter);
-            const arrived = stepRoverToward(bot, shelter.col, shelter.row, 96, roverDt);
+            const arrived = stepRoverToward(bot, bot.targetCol, bot.targetRow, 96, roverDt);
             if (arrived) {
                 const overflow =
                     getShelterUse(shelter.id, bot) >= shelter.capacity &&
@@ -5799,7 +5873,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         } else if (bot.state === 'HAULING_BACK' && bot.carryingPod) {
             const adapter = createRoverAdapter('survey', bot);
             const shelter = ensureRoverDockTarget(adapter);
-            const arrived = stepRoverToward(bot, shelter.col, shelter.row, 86, roverDt);
+            const arrived = stepRoverToward(bot, bot.targetCol, bot.targetRow, 86, roverDt);
             if (arrived) {
                 const delivered = bot.carryingPod;
                 bot.carryingPod = null;
@@ -5903,7 +5977,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 }
             } else if (cr.state === 'HAULING_BACK' && cr.carryingPod) {
                 const shelter = ensureRoverDockTarget(adapter);
-                const arrived = stepRoverToward(cr, shelter.col, shelter.row, 102, roverDt);
+                const arrived = stepRoverToward(cr, cr.targetCol, cr.targetRow, 102, roverDt);
                 if (arrived) {
                     const delivered = cr.carryingPod;
                     cr.carryingPod = null;
@@ -5963,8 +6037,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 }
             } else if (cr.state === 'RES_TO_DROPOFF') {
                 const drop = cr.haulJob && cr.haulJob.dropoff;
-                const dropCol = drop ? drop.col : b.landerCol;
-                const dropRow = drop ? drop.row : b.landerRow;
+                const fallbackDock = getLanderDockTile(cr.col, cr.row);
+                const dropCol = drop ? drop.col : fallbackDock.col;
+                const dropRow = drop ? drop.row : fallbackDock.row;
                 const arrived = stepRoverToward(cr, dropCol, dropRow, 102, roverDt);
                 if (arrived) {
                     cr.state = 'RES_UNLOADING';
@@ -6028,7 +6103,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 }
             } else if (cr.state === 'RETURNING') {
                 const shelter = ensureRoverDockTarget(adapter);
-                const arrived = stepRoverToward(cr, shelter.col, shelter.row, 108, roverDt);
+                const arrived = stepRoverToward(cr, cr.targetCol, cr.targetRow, 108, roverDt);
                 if (arrived) {
                     const overflow =
                         getShelterUse(shelter.id, cr) >= shelter.capacity &&
@@ -7416,7 +7491,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         // Cyan power tether when SRV-02 is recharging at the Lander Hub
         if (bot.state === 'RECHARGING') {
-            const hub = tileCenter(b.landerCol, b.landerRow);
+            const hub = getLanderCenter();
             ctx.save();
             ctx.strokeStyle = `rgba(34, 211, 238, ${0.45 + 0.35 * Math.sin(timeSec * 7)})`;
             ctx.lineWidth = 2;
@@ -8187,6 +8262,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             'o2_tank',
             'ag_hangar',
             'rover_garage',
+            'lander',
             'sinterer',
             'scrubber',
             'hydroponics',
@@ -8231,7 +8307,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         }
 
         const connectsTo = (fromC, fromR, toC, toR) => {
-            if (roadSet.has(roadKey(toC, toR)) || (toC === b.landerCol && toR === b.landerRow)) {
+            if (roadSet.has(roadKey(toC, toR))) {
                 return true;
             }
             return dockLinks.has(`${fromC},${fromR}->${toC},${toR}`);
@@ -8676,7 +8752,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     function drawConduits(ctx) {
         const b = GameState.builder;
-        const hub = tileCenter(b.landerCol, b.landerRow);
+        const hub = getLanderCenter();
         const brownout = b.resources.brownout;
         ctx.save();
         ctx.lineWidth = 1.6;
@@ -8707,7 +8783,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const UMBILICAL_R = 4;
         const ux = (b.landerCol - UMBILICAL_R) * TILE_SIZE;
         const uy = (b.landerRow - UMBILICAL_R) * TILE_SIZE;
-        const uSize = (UMBILICAL_R * 2 + 1) * TILE_SIZE;
+        const { w, h } = getFootprintSize(getLanderStructure(), BUILD_CATALOG);
+        const uWidth = (UMBILICAL_R * 2 + w) * TILE_SIZE;
+        const uHeight = (UMBILICAL_R * 2 + h) * TILE_SIZE;
         const placingProducer =
             b.selectedTool === 'sinterer' ||
             b.selectedTool === 'scrubber' ||
@@ -8719,7 +8797,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             : 'rgba(34, 211, 238, 0.24)';
         ctx.lineWidth = placingProducer ? 1.8 : 1.2;
         ctx.setLineDash([6, 6]);
-        ctx.strokeRect(ux + 1, uy + 1, uSize - 2, uSize - 2);
+        ctx.strokeRect(ux + 1, uy + 1, uWidth - 2, uHeight - 2);
         ctx.setLineDash([]);
 
         ctx.font = '600 8.5px "IBM Plex Mono", monospace';
@@ -8730,7 +8808,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         ctx.textBaseline = 'bottom';
         ctx.fillText(
             'CORE UMBILICAL · DIRECT PIPED (≤4 TILES)',
-            ux + uSize * 0.5,
+            ux + uWidth * 0.5,
             uy - 3
         );
         ctx.restore();
@@ -10116,7 +10194,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             }
             ctx.save();
             if (s.surgeDamaged || s.understaffed || s.lowVoltage) ctx.globalAlpha = 0.62;
-            drawStructureByType(ctx, s.type, pos.x, pos.y, TILE_SIZE, timeSec, false);
+            const drawSize = s.type === 'lander' ? Math.max(fw, fh) * TILE_SIZE : TILE_SIZE;
+            drawStructureByType(ctx, s.type, pos.x, pos.y, drawSize, timeSec, false);
             ctx.restore();
 
             if (wearable && cond < 85) {
@@ -10208,7 +10287,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 ctx.fillText(`WORN ${Math.round(cond)}%`, pos.x, pos.y + TILE_SIZE * 0.39);
             } else if (s.type === 'lander') {
                 ctx.fillStyle = 'rgba(251, 191, 36, 0.88)';
-                ctx.fillText('LANDER HUB', pos.x, pos.y + TILE_SIZE * 0.4);
+                ctx.fillText('LANDER HUB', pos.x, pos.y + fh * TILE_SIZE * 0.4);
             } else if (s.type === 'pod') {
                 const inTransit = b.resupply.state === 'IN_TRANSIT';
                 if (inTransit) {
