@@ -37,3 +37,16 @@ Preserve these mechanics unless the task explicitly asks to change them:
 - Keep changes minimal and strictly scoped to the current prompt—do not refactor unrelated files.
 - For tasks touching Firebase, save schemas, grid collision, or multi-system balance, outline the plan and files to change before editing.
 - Summarize every file modified and report the exact result of `npm run build`.
+
+## End-of-Task Git Handoff
+
+After completing any approved change and running verification checks:
+
+- **Do NOT run `git commit` or `git push` yourself.** Leave staging and committing to me.
+- **List exact files to stage**, separated clearly into:
+  - Modified tracked files in scope
+  - New untracked files that must be added (call these out explicitly so deployments don't break on missing imports)
+  - Files to leave out (e.g., `.env.local`, out-of-scope/frozen files, or unrelated uncommitted work)
+- **Draft a ready-to-run commit block** (`git add` + `git commit -m` with a Conventional Commit title and concise bullets) covering:
+  - Concrete behavior, tuning, or UI changes made
+  - Exact verification results (`npx tsc --noEmit`, `npm run build`, `git diff --check`, and any read-only `checkJs` sweep run)

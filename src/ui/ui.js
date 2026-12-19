@@ -263,6 +263,7 @@ export const UIController = (function createUIController() {
     let activeCommsMemoId = null;
     let pausedByMilestonesModal = false;
     let lastCommsRenderSig = '';
+    let commsSaveHydrationComplete = true;
 
     const SECTOR_PROSE_NAMES = {
         'LZ-01': 'South Pole',
@@ -358,6 +359,7 @@ export const UIController = (function createUIController() {
         }
 
         elCommsModalBackdrop.classList.remove('is-hidden');
+        elCommsModalBackdrop.setAttribute('aria-hidden', 'false');
         if (GameState.phase === 'BASE_BUILDER' && !GameState.builder.lifeSupport.colonyLost) {
             if (!GameState.builder.paused) {
                 pausedByCommsModal = true;
@@ -374,6 +376,7 @@ export const UIController = (function createUIController() {
     function closeCommsModal() {
         if (!elCommsModalBackdrop || elCommsModalBackdrop.classList.contains('is-hidden')) return;
         elCommsModalBackdrop.classList.add('is-hidden');
+        elCommsModalBackdrop.setAttribute('aria-hidden', 'true');
         lastCommsRenderSig = '';
         if (pausedByCommsModal) {
             pausedByCommsModal = false;
@@ -397,6 +400,7 @@ export const UIController = (function createUIController() {
             elCommsNewBadge.classList.toggle('is-hidden', !hasUnread);
         }
         elBtnBuilderComms.classList.toggle('has-new', hasUnread);
+        if (!commsSaveHydrationComplete) return;
 
         // Auto-open incoming dispatch when no other modal is blocking the screen
         const commsOpen = elCommsModalBackdrop && !elCommsModalBackdrop.classList.contains('is-hidden');
@@ -2038,7 +2042,12 @@ export const UIController = (function createUIController() {
         elStructInspectCoord.textContent = BaseBuilderEngine.coordCode(struct.col, struct.row);
 
         const wearable = BaseBuilderEngine.isWearableStruct(struct);
-        const cond = wearable ? Math.round(BaseBuilderEngine.getStructCondition(struct)) : 100;
+        const cond = wearable
+            ? Math.max(
+                  0,
+                  Math.min(100, Math.round(BaseBuilderEngine.getStructCondition(struct)))
+              )
+            : 100;
         const repairCost = BaseBuilderEngine.getRepairCost(struct);
         const msProg = BaseBuilderEngine.getMilestoneProgress();
         const isUnderstaffed = Boolean(struct.understaffed);
@@ -3517,12 +3526,16 @@ export const UIController = (function createUIController() {
                 } else if (micrometeoriteAlert) {
                     const impact = hazardDirector.lastMicrometeorite;
                     const impactSpec = BUILD_CATALOG[impact.structureType];
+                    const conditionPct = Math.max(
+                        0,
+                        Math.min(100, Math.round(impact.condition))
+                    );
                     elFlareBanner.classList.remove('is-hidden');
                     elFlareBannerTitle.textContent =
                         `MICROMETEORITE IMPACT · ${impactSpec ? impactSpec.name.toUpperCase() : 'STRUCTURE'} [${BaseBuilderEngine.coordCode(impact.col, impact.row)}]`;
                     elFlareBannerSub.textContent = impact.tripped
-                        ? `LOCAL BREAKER TRIPPED · ${impact.condition}% CONDITION${impact.evacuatedRovers ? ` · ${impact.evacuatedRovers} rover${impact.evacuatedRovers === 1 ? '' : 's'} evacuated` : ''} · Manual repair available.`
-                        : `${impact.condition}% STRUCTURAL CONDITION · Localized damage; colony operations continue.`;
+                        ? `LOCAL BREAKER TRIPPED · ${conditionPct}% CONDITION${impact.evacuatedRovers ? ` · ${impact.evacuatedRovers} rover${impact.evacuatedRovers === 1 ? '' : 's'} evacuated` : ''} · Manual repair available.`
+                        : `${conditionPct}% STRUCTURAL CONDITION · Localized damage; colony operations continue.`;
                     elBtnFlareSafemode.classList.remove('is-shielded');
                     elBtnFlareSafemode.classList.add('is-hidden');
                     elBtnFlareRecall.classList.add('is-hidden');
@@ -4748,7 +4761,18 @@ export const UIController = (function createUIController() {
 
     // Subscribe to state machine events
     GameState.subscribe((eventType) => {
-        if (eventType === 'SITE_SELECTED') {
+        if (eventType === 'SAVE_HYDRATING') {
+            commsSaveHydrationComplete = false;
+            if (elCommsModalBackdrop) {
+                elCommsModalBackdrop.classList.add('is-hidden');
+                elCommsModalBackdrop.setAttribute('aria-hidden', 'true');
+            }
+            pausedByCommsModal = false;
+            lastCommsRenderSig = '';
+        } else if (eventType === 'SAVE_HYDRATED') {
+            commsSaveHydrationComplete = true;
+            if (GameState.phase === 'BASE_BUILDER') syncCommsHud();
+        } else if (eventType === 'SITE_SELECTED') {
             renderSiteSelectorList();
             renderInspectorBody();
         } else if (eventType === 'PHASE_CHANGED') {

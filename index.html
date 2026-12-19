@@ -1526,6 +1526,7 @@
 
     <!-- Terrodyne Corporate Memos & OOB Telemetry Dispatch Modal -->
     <div id="comms-modal-backdrop" class="comms-modal-backdrop is-hidden" role="dialog" aria-modal="true"
+      aria-hidden="true"
       aria-label="Terrodyne Corporate Dispatches">
       <div class="comms-modal-card">
         <div class="comms-modal-header">
@@ -1644,8 +1645,9 @@
   </div>
   <div id="build-version-stamp" class="build-version-stamp" aria-label="Build version"></div>
   <script type="module">
+    const buildSha = __BUILD_SHA__.trim();
     document.getElementById('build-version-stamp').textContent =
-      `v${__APP_VERSION__} (${__BUILD_SHA__})`;
+      `v${__APP_VERSION__}${buildSha ? ` (${buildSha})` : ''}`;
   </script>
 </body>
 

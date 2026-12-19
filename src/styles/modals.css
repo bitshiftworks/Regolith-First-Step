@@ -934,6 +934,10 @@
     backdrop-filter: blur(8px);
 }
 
+.comms-modal-backdrop[aria-hidden='true'] {
+    display: none;
+}
+
 .comms-modal-card {
     position: relative;
     z-index: 1;

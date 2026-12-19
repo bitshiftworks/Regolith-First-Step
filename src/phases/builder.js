@@ -11,10 +11,7 @@ import {
 import { HAZARD_TUNING, randomHazardInterval } from '../data/hazardTuning.js';
 import { ROVER_TUNING } from '../data/roverTuning.js';
 
-import {
-    getMemoByMilestone,
-    getUnlockedMemos,
-} from '../data/memos.js';
+import { getUnlockedMemos } from '../data/memos.js';
 
 import {
     WORLD_SIZE,
@@ -1908,11 +1905,6 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             expandPerimeter(earnedTier, true);
         }
 
-        const memo = getMemoByMilestone(def.id);
-        if (memo && def.id !== 'tier5') {
-            queueMemoAutoOpen(memo.id);
-        }
-
         AudioFX.playAllRestored();
         GameState.showToast(
             `MILESTONE COMPLETE · TIER ${def.tier}: ${def.title}`,
@@ -2124,13 +2116,6 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         if (!Array.isArray(b.memos.readIds)) b.memos.readIds = [];
         if (!Array.isArray(b.memos.autoShownIds)) b.memos.autoShownIds = [];
         return b.memos;
-    }
-
-    function queueMemoAutoOpen(memoId) {
-        if (!memoId) return;
-        const memos = ensureMemosObj();
-        if (memos.autoShownIds.includes(memoId)) return;
-        memos.pendingAutoOpenId = memoId;
     }
 
     function getCommsState() {

@@ -185,6 +185,14 @@ export const ActiveSave = (function createActiveSave() {
         solarFlare: cloneJSON(b.solarFlare),
         hazardDirector: cloneJSON(b.hazardDirector),
         milestones: cloneJSON(b.milestones),
+        memos: b.memos
+          ? {
+              readIds: Array.isArray(b.memos.readIds) ? b.memos.readIds.slice() : [],
+              autoShownIds: Array.isArray(b.memos.autoShownIds)
+                ? b.memos.autoShownIds.slice()
+                : [],
+            }
+          : null,
         roverUpgradeTier: Number(b.roverUpgradeTier) || 0,
         marsProgram: b.marsProgram ? cloneJSON(b.marsProgram) : null,
       },
@@ -197,6 +205,7 @@ export const ActiveSave = (function createActiveSave() {
     if (!checked) return false;
     const { data, site } = checked;
 
+    GameState.emit('SAVE_HYDRATING');
     GameState.selectedSiteId = site.id;
     GameState.committedSite = site;
     GameState.metSeconds = Math.max(0, Number(data.metSeconds) || 0);
@@ -467,6 +476,19 @@ export const ActiveSave = (function createActiveSave() {
           if (b.tiles[idx]) b.tiles[idx].isPrepped = true;
         }
       });
+      const savedMemos =
+        sb.memos && typeof sb.memos === 'object' && !Array.isArray(sb.memos)
+          ? sb.memos
+          : {};
+      b.memos = {
+        readIds: Array.isArray(savedMemos.readIds)
+          ? savedMemos.readIds.filter((id) => typeof id === 'string')
+          : [],
+        autoShownIds: Array.isArray(savedMemos.autoShownIds)
+          ? savedMemos.autoShownIds.filter((id) => typeof id === 'string')
+          : [],
+        pendingAutoOpenId: null,
+      };
 
       b.roverUpgradeTier = Number(sb.roverUpgradeTier) || 0;
       b.marsProgram = Object.assign(
@@ -664,6 +686,7 @@ export const ActiveSave = (function createActiveSave() {
     );
     if (handlers.resetAutoSaveTimer) handlers.resetAutoSaveTimer();
     if (handlers.onAfterPhaseResume) handlers.onAfterPhaseResume();
+    GameState.emit('SAVE_HYDRATED');
     return true;
   }
 

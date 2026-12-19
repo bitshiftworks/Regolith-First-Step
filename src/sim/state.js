@@ -372,6 +372,14 @@ export const GameState = {
             fastChargeUnlocked: false,
             maintenanceBayUnlocked: false,
         },
+        memos: {
+            /** @type {string[]} */
+            readIds: [],
+            /** @type {string[]} */
+            autoShownIds: [],
+            /** @type {string | null} */
+            pendingAutoOpenId: null,
+        },
     },
 
     toast: {
