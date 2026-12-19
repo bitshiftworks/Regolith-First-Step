@@ -98,6 +98,19 @@ export function getStructureCoveringTile(col, row, structures = [], catalog = {}
     return fallbackPod;
 }
 
+export function isPodTileReserved(col, row, builder) {
+    return Boolean(
+        builder && (
+            (builder.resupply && builder.resupply.state === 'IN_TRANSIT' &&
+                builder.podCol === col && builder.podRow === row) ||
+            (Array.isArray(builder.supplyPods) && builder.supplyPods.some(
+                (pod) => pod.col === col && pod.row === row &&
+                    pod.status !== 'COLLECTED' && pod.status !== 'IN_TRANSIT_CARGO'
+            ))
+        )
+    );
+}
+
 /**
  * Validates every tile of a multi-tile footprint against Fog of War,
  * existing structures, landed Supply Pods, and unscanned Wreckage.
@@ -108,7 +121,6 @@ export function checkFootprintClear(col, row, w, h, builder, catalog = {}) {
     const cols = (builder && builder.cols) || 60;
     const rows = (builder && builder.rows) || 60;
     const structures = (builder && builder.structures) || [];
-    const supplyPods = (builder && builder.supplyPods) || [];
     const anomalies = (builder && builder.anomalies) || [];
 
     for (let i = 0; i < tiles.length; i++) {
@@ -120,14 +132,11 @@ export function checkFootprintClear(col, row, w, h, builder, catalog = {}) {
             return { ok: false, reason: 'UNEXPLORED', tile: tiles[i] };
         }
         const existing = getStructureCoveringTile(tc, tr, structures, catalog);
-        if (existing) {
+        if (existing && existing.id !== 'lm-pod') {
             return { ok: false, reason: 'OCCUPIED', tile: tiles[i], existing };
         }
-        const pod = supplyPods.find(
-            (p) => p.col === tc && p.row === tr && p.status !== 'COLLECTED'
-        );
-        if (pod) {
-            return { ok: false, reason: 'POD_OCCUPIED', tile: tiles[i], pod };
+        if (isPodTileReserved(tc, tr, builder)) {
+            return { ok: false, reason: 'POD_OCCUPIED', tile: tiles[i] };
         }
         const wreck = anomalies.find(
             (a) => a.col === tc && a.row === tr && a.type === 'wreckage' && !a.scanned

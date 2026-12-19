@@ -4333,11 +4333,11 @@ export const UIController = (function createUIController() {
                 AudioFX.playAlert();
                 return;
             }
-            BaseBuilderEngine.scheduleResupplyDelivery(
+            const scheduled = BaseBuilderEngine.scheduleResupplyDelivery(
                 GameState.manifest.quantities,
                 GameState.manifest.precisionMode
             );
-            GameState.transitionTo('BASE_BUILDER');
+            if (scheduled) GameState.transitionTo('BASE_BUILDER');
         } else {
             GameState.transitionTo('HUNKER_DOWN');
         }

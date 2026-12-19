@@ -18,6 +18,7 @@ function createRecordingContext() {
         strokeRect(x, y, w, h) { record('strokeRect', x, y, w, h); },
         roundRect(x, y, w, h) { record('roundRect', x, y, w, h); },
         arc(x, y, r) { record('arc', x - r, y - r, r * 2, r * 2); },
+        ellipse(x, y, rx, ry) { record('ellipse', x - rx, y - ry, rx * 2, ry * 2); },
         createLinearGradient() { return gradient; },
         createRadialGradient() { return gradient; },
         createPattern() { return {}; },
@@ -29,6 +30,7 @@ function createRecordingContext() {
             x: state.tx + x * state.sx, y: state.ty + y * state.sy,
             w: w * state.sx, h: h * state.sy,
         });
+
     }
     return {
         shapes,
@@ -42,6 +44,46 @@ function createRecordingContext() {
         }),
     };
 }
+
+test('pod shadows disappear after delivery and saved markers do not cover roads', async () => {
+    globalThis.window = {
+        innerWidth: 1600, innerHeight: 1000, devicePixelRatio: 1, addEventListener() {},
+    };
+    globalThis.document = {
+        createElement: () => ({ getContext: () => createRecordingContext().ctx }),
+    };
+    const { BaseBuilderEngine } = await import('../src/phases/builder.js');
+    const { GameState } = await import('../src/sim/state.js');
+    BaseBuilderEngine.initColony(null, {}, 'standard', false, null);
+    const b = GameState.builder;
+    b.structures = b.structures.filter((s) => s.id === 'lm-lander' || s.id === 'lm-pod');
+    b.craters = [];
+    b.anomalies = [];
+    b.revealed.fill(1);
+    b.resupply.state = 'ALIGNING';
+    b.podMarkers = [{ col: 27, row: 29, deliveryNum: 2 }];
+    b.roads = ['27,29'];
+    GameState.phase = 'BASE_BUILDER';
+    BaseBuilderEngine.computeView(1600, 1000, 1);
+    const render = () => {
+        const { ctx, shapes } = createRecordingContext();
+        BaseBuilderEngine.render(ctx, 1600, 1000, 1, 0);
+        return shapes;
+    };
+    b.supplyPods = [{ col: b.podCol, row: b.podRow, status: 'AWAITING_RETRIEVAL', deliveryNum: 1 }];
+    assert.ok(render().some((s) => s.kind === 'ellipse' && s.fillStyle === 'rgba(4, 4, 5, 0.58)'));
+    b.supplyPods = [];
+    const after = render();
+    assert.equal(after.some((s) => s.kind === 'ellipse' && s.fillStyle === 'rgba(4, 4, 5, 0.58)'), false);
+    assert.equal(after.some((s) => s.kind === 'arc' && s.strokeStyle === 'rgba(168, 162, 150, 0.32)'), false);
+    b.resupply.state = 'IN_TRANSIT';
+    b.resupply.transitRemainingSec = 0;
+    b.resupply.landingAnim = 0.5;
+    assert.ok(render().some((s) => s.kind === 'ellipse' && s.fillStyle === 'rgba(4, 4, 5, 0.5075)'));
+    b.resupply.state = 'ALIGNING';
+    b.roads = [];
+    assert.ok(render().some((s) => s.kind === 'arc' && s.strokeStyle === 'rgba(168, 162, 150, 0.32)'));
+});
 
 test('multi-tile native artwork stays aligned with live and ghost footprint frames', async () => {
     globalThis.window = {

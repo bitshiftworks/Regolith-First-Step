@@ -46,6 +46,7 @@ import {
     getOccupiedTiles,
     getFootprintCenterPx,
     getStructureCoveringTile,
+    isPodTileReserved,
     checkFootprintClear,
     getAnomaliesAtTile,
     discoverAnomaliesAtTile,
@@ -1762,34 +1763,44 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         );
     }
 
-    function pickPodTile(precisionMode, beaconPlaced, avoidExisting, isSubsequent, beaconCoords) {
+    function isPodLandingTileClear(col, row, ignoreInbound = false, allowedPad = null) {
+        const b = GameState.builder;
+        if (!isTileInBounds(col, row, b.activeTier || 1) ||
+            hasRoadAt(col, row) || isTileBlockedByCrater(col, row, b.craters)) return false;
+        if (b.structures.some((st) => {
+            if (!st || st.id === 'lm-pod' || st === allowedPad) return false;
+            const { w, h } = getFootprintSize(st, BUILD_CATALOG);
+            return col >= st.col && col < st.col + w && row >= st.row && row < st.row + h;
+        })) return false;
+        if (getSupplyPodAt(col, row)) return false;
+        if (!ignoreInbound && isPodTileReserved(col, row, b)) return false;
+        return !getAnomaliesAtTile(col, row, b.anomalies).some(
+            (anomaly) => anomaly.type === 'ice' || anomaly.type === 'vein' ||
+                (anomaly.type === 'wreckage' && !anomaly.scanned)
+        );
+    }
+
+    function isPodPadAvailable(pad, ignoreInbound = false) {
+        if (!pad || getOperationalLandingPad() !== pad) return false;
+        const { w, h } = getFootprintSize(pad, BUILD_CATALOG);
+        return getOccupiedTiles(pad.col, pad.row, w, h).every(
+            ({ col, row }) => isPodLandingTileClear(col, row, ignoreInbound, pad)
+        );
+    }
+
+    function pickPodTile(precisionMode, beaconPlaced, isSubsequent, beaconCoords, ignoreInbound = false) {
         const b = GameState.builder;
         const lc = b.landerCol;
         const lr = b.landerRow;
+        const isFree = (col, row) => isPodLandingTileClear(col, row, ignoreInbound);
 
         // Operational Landing Pad redirects ALL Standard Drop pods straight to its tile (0 kg penalty!)
         if (precisionMode !== 'precision') {
             const pad = getOperationalLandingPad();
-            if (pad) {
+            if (isPodPadAvailable(pad, ignoreInbound)) {
                 return { col: pad.col, row: pad.row, guidedByPad: true };
             }
         }
-
-        const isFree = (col, row) => {
-            if (!isTileInBounds(col, row, b.activeTier || 1)) return false;
-            if (isTileBlockedByCrater(col, row, b.craters)) return false;
-            if (!avoidExisting) return true;
-            const st = getStructureAt(col, row);
-            if (st && st.id !== 'lm-pod') return false;
-            if (getSupplyPodAt(col, row)) return false;
-            const anom = getAnomalyAt(col, row);
-            if (anom && anom.type === 'wreckage' && !anom.scanned) return false;
-            if (
-                getAnomaliesAtTile(col, row, b.anomalies)
-                    .some((candidate) => candidate.starterUmbilical)
-            ) return false;
-            return true;
-        };
 
         // Initial Phase 3 -> Phase 4 transition: map exact placed beacon offset (dx, dy) relative to Lander onto the Phase 4 starting sector
         if (
@@ -1837,17 +1848,14 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         let candidates;
         if (precisionMode === 'precision') {
-            // Directly adjacent to Lunar Lander (Chebyshev dist 1 -> auto-unloads in 3s!)
-            candidates = [
-                [lc - 1, lr],
-                [lc + 1, lr],
-                [lc, lr - 1],
-                [lc, lr + 1],
-                [lc - 1, lr - 1],
-                [lc + 1, lr - 1],
-                [lc - 1, lr + 1],
-                [lc + 1, lr + 1],
-            ];
+            const lander = getLanderStructure();
+            const { w, h } = getFootprintSize(lander, BUILD_CATALOG);
+            candidates = [];
+            for (let r = lander.row - 1; r <= lander.row + h; r++) {
+                for (let c = lander.col - 1; c <= lander.col + w; c++) {
+                    if (getLanderFootprintDistance(c, r) === 1) candidates.push([c, r]);
+                }
+            }
         } else if (beaconPlaced) {
             // Beacon narrows Standard Drop to mid-range (dist 2-3)
             candidates = [
@@ -1891,12 +1899,41 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         }
 
         const open = candidates.filter(([c, r]) => isFree(c, r));
-        if (open.length === 0) return { col: b.podCol, row: b.podRow };
-        if (precisionMode === 'precision') {
+        if (open.length && precisionMode === 'precision') {
             return { col: open[0][0], row: open[0][1] };
         }
-        const pick = open[Math.floor(Math.random() * open.length)];
-        return { col: pick[0], row: pick[1] };
+        if (open.length) {
+            const pick = open[Math.floor(Math.random() * open.length)];
+            return { col: pick[0], row: pick[1] };
+        }
+        const bounds = getActiveBounds(b.activeTier || 1);
+        const lander = getLanderStructure();
+        const { w, h } = getFootprintSize(lander, BUILD_CATALOG);
+        for (let radius = 1; radius <= bounds.size; radius++) {
+            for (let r = Math.max(bounds.min, lander.row - radius);
+                r <= Math.min(bounds.max, lander.row + h - 1 + radius); r++) {
+                for (let c = Math.max(bounds.min, lander.col - radius);
+                    c <= Math.min(bounds.max, lander.col + w - 1 + radius); c++) {
+                    if (getLanderFootprintDistance(c, r) === radius && isFree(c, r)) {
+                        return { col: c, row: r };
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    function setPodTarget(pos) {
+        const b = GameState.builder;
+        b.podCol = pos.col;
+        b.podRow = pos.row;
+        let marker = b.structures.find((s) => s.id === 'lm-pod');
+        if (!marker) {
+            marker = { id: 'lm-pod', type: 'pod', isLandmark: true, label: 'SUPPLY POD DROP ZONE' };
+            b.structures.push(marker);
+        }
+        marker.col = pos.col;
+        marker.row = pos.row;
     }
 
     function unpackPayload(payload, isInitial) {
@@ -1984,7 +2021,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         // Reveal a 3x3 ring around pod landing tile so distant pods are always visible
         revealSquare(col, row, 1);
         const chebDist = getLanderFootprintDistance(col, row);
-        const adjacentToLander = chebDist <= 1;
+        const adjacentToLander = precisionMode === 'precision' && chebDist <= 1;
         const summary = summarizePayload(payload);
 
         const pod = {
@@ -3132,20 +3169,15 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const podPos = pickPodTile(
             precisionMode || 'standard',
             Boolean(beaconPlaced),
-            true,
             false,
-            beaconCoords || null
+            beaconCoords || null,
+            true
         );
-        b.podCol = podPos.col;
-        b.podRow = podPos.row;
-        b.structures.splice(1, 0, {
-            id: 'lm-pod',
-            type: 'pod',
-            col: b.podCol,
-            row: b.podRow,
-            isLandmark: true,
-            label: 'SUPPLY POD DROP ZONE',
-        });
+        if (podPos) setPodTarget(podPos);
+        else {
+            b.podCol = b.landerCol;
+            b.podRow = b.landerRow;
+        }
 
         // Initialize SRV-02 stowed inside the Lander's integrated shelter.
         const botParkCol = b.landerCol;
@@ -3247,16 +3279,17 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             launchedAtMet: 0,
         };
         b.resupply = {
-            state: 'ALIGNING',
+            state: podPos ? 'ALIGNING' : 'IN_TRANSIT',
             alignDurationSec: prof.alignDurationSec,
             openDurationSec: prof.openWindowSec,
             timeRemainingSec: prof.alignDurationSec,
             transitDurationSec: prof.podTransitSec,
             transitRemainingSec: 0,
-            landingAnim: 1,
-            pendingPayload: null,
+            landingAnim: podPos ? 1 : 0,
+            pendingPayload: podPos ? null : { ...(initialPayload || {}) },
             pendingPrecision: precisionMode || 'standard',
-            deliveryCount: 1,
+            pendingGuidedByPad: false,
+            deliveryCount: podPos ? 1 : 0,
         };
 
         // Initialize periodic Solar Flare (CME) weather cycle.
@@ -3290,7 +3323,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         };
 
         // Spawn Launch #1 Supply Pod physically on its landing tile (auto-unloads in 3s if adjacent via Precision Drop, else awaits retrieval!)
-        const initialPod = spawnLandedSupplyPod(
+        const initialPod = podPos && spawnLandedSupplyPod(
             b.podCol,
             b.podRow,
             initialPayload,
@@ -3311,8 +3344,15 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     : `SUPPLY POD #01 LANDED [${coordCode(b.podCol, b.podRow)}] · AWAITING RETRIEVAL`,
                 initialPod.adjacentToLander
                     ? `Precision Drop adjacent to Lander — unloading automatically in 3s (${initialPod.summary}).`
-                    : `Standard Drop at [${coordCode(b.podCol, b.podRow)}]. Tap the pulsing Supply Pod or click DISPATCH BOT TO RETRIEVE (${initialPod.summary}).`,
+                    : `${initialPod.precisionMode === 'precision' ? 'Precision' : 'Standard'} Drop at [${coordCode(b.podCol, b.podRow)}]. Tap the pulsing Supply Pod or click DISPATCH BOT TO RETRIEVE (${initialPod.summary}).`,
                 initialPod.adjacentToLander ? 'cyan' : 'amber',
+                7.2
+            );
+        } else {
+            GameState.showToast(
+                'SUPPLY POD HOLDING IN ORBIT',
+                'No safe landing tile is available. Clear a tile to receive the initial cargo.',
+                'amber',
                 7.2
             );
         }
@@ -3324,16 +3364,17 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const prof = getProfile();
         const mode = precisionMode || GameState.manifest.precisionMode || 'standard';
 
-        GameState.rocketsChartered = (GameState.rocketsChartered || 1) + 1;
-
-        const nextPodPos = pickPodTile(mode, GameState.hunker.beaconPlaced, true, true);
-        b.podCol = nextPodPos.col;
-        b.podRow = nextPodPos.row;
-        const podStruct = b.structures.find((s) => s.id === 'lm-pod');
-        if (podStruct) {
-            podStruct.col = b.podCol;
-            podStruct.row = b.podRow;
+        if (b.resupply.state === 'IN_TRANSIT') {
+            GameState.showToast('POD ALREADY IN TRANSIT', 'Wait for the current delivery to land.', 'amber', 4.5);
+            return false;
         }
+        const nextPodPos = pickPodTile(mode, GameState.hunker.beaconPlaced, true, null);
+        if (!nextPodPos) {
+            GameState.showToast('NO SAFE LANDING SITE', 'Clear a tile before chartering a resupply.', 'amber', 5);
+            return false;
+        }
+        GameState.rocketsChartered = (GameState.rocketsChartered || 1) + 1;
+        setPodTarget(nextPodPos);
 
         b.resupply.pendingPayload = { ...quantities };
         b.resupply.pendingPrecision = mode;
@@ -3358,6 +3399,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         );
         GameState.emit('BUILDER_UPDATED');
         ActiveSave.save('launch');
+        return true;
     }
 
     function isBotInSafeZone() {
@@ -5121,6 +5163,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         if (!isRevealed(col, row)) {
             return { ok: false, reason: 'UNEXPLORED' };
         }
+        if (isPodTileReserved(col, row, b)) {
+            return { ok: false, reason: 'OCCUPIED', label: 'a landed or inbound Supply Pod' };
+        }
         const st = getStructureAt(col, row);
         if (st && st.type !== 'pod') {
             return { ok: false, reason: 'OCCUPIED', label: st.label || 'an existing structure' };
@@ -6045,6 +6090,18 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         for (let i = b.supplyPods.length - 1; i >= 0; i--) {
             const pod = b.supplyPods[i];
             if (pod.status === 'AUTO_UNLOADING') {
+                if (pod.precisionMode !== 'precision' || getLanderFootprintDistance(pod.col, pod.row) > 1) {
+                    pod.status = 'AWAITING_RETRIEVAL';
+                    pod.autoUnloadRemaining = 0;
+                    pod.adjacentToLander = false;
+                    GameState.showToast(
+                        'SUPPLY POD AWAITING RETRIEVAL',
+                        `Dispatch a rover to retrieve pod #${String(pod.deliveryNum).padStart(2, '0')}.`,
+                        'amber',
+                        4.5
+                    );
+                    continue;
+                }
                 pod.autoUnloadRemaining = Math.max(0, (pod.autoUnloadRemaining || 0) - simScaledDt);
                 if (pod.autoUnloadRemaining <= 0) {
                     finalizePodDelivery(pod, null);
@@ -7481,7 +7538,27 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     if (r.landingAnim >= 1) {
                         const payload = r.pendingPayload || {};
                         const precision = r.pendingPrecision || 'standard';
-                        const guidedByPad = Boolean(r.pendingGuidedByPad);
+                        const pad = r.pendingGuidedByPad ? getOperationalLandingPad() : null;
+                        const targetValid = pad && pad.col === b.podCol && pad.row === b.podRow
+                            ? isPodPadAvailable(pad, true)
+                            : !r.pendingGuidedByPad && isPodLandingTileClear(b.podCol, b.podRow, true);
+                        const target = targetValid
+                            ? { col: b.podCol, row: b.podRow, guidedByPad: Boolean(pad) }
+                            : pickPodTile(precision, GameState.hunker.beaconPlaced, true, null, true);
+                        if (!target) {
+                            r.transitRemainingSec = 10;
+                            r.landingAnim = 0;
+                            GameState.showToast(
+                                'SUPPLY POD HOLDING IN ORBIT',
+                                'No safe landing tile is available. Clear a tile to receive the cargo.',
+                                'amber',
+                                7
+                            );
+                            GameState.emit('BUILDER_UPDATED');
+                            return;
+                        }
+                        setPodTarget(target);
+                        const guidedByPad = Boolean(target.guidedByPad);
                         r.deliveryCount += 1;
                         r.state = 'ALIGNING';
                         r.pendingPayload = null;
@@ -8883,7 +8960,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             ctx.save();
             b.podMarkers.forEach((m) => {
                 if (m.col < minC || m.col > maxC || m.row < minR || m.row > maxR) return;
-                if (getStructureAt(m.col, m.row) || getSupplyPodAt(m.col, m.row)) return;
+                if (hasRoadAt(m.col, m.row) || getStructureAt(m.col, m.row) || getSupplyPodAt(m.col, m.row)) return;
                 const pos = tileCenter(m.col, m.row);
                 ctx.strokeStyle = 'rgba(168, 162, 150, 0.32)';
                 ctx.lineWidth = 1.1;
@@ -9241,18 +9318,21 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const altitude = isDescending ? (1 - ease) * 140 : 0;
         const podScale = isDescending ? 1 + (1 - ease) * 0.48 : 1;
 
-        ctx.fillStyle = `rgba(4, 4, 5, ${0.58 * ease})`;
-        ctx.beginPath();
-        ctx.ellipse(
-            sh.x * (6 + altitude * 0.35),
-            sh.y * (6 + altitude * 0.35),
-            sz * 0.24 * (1 + (1 - ease) * 0.3),
-            sz * 0.19 * (1 + (1 - ease) * 0.3),
-            sh.angle,
-            0,
-            Math.PI * 2
-        );
-        ctx.fill();
+        const landedPod = getSupplyPodAt(GameState.builder.podCol, GameState.builder.podRow);
+        if (isDescending || (landedPod && landedPod.status !== 'IN_TRANSIT_CARGO')) {
+            ctx.fillStyle = `rgba(4, 4, 5, ${0.58 * ease})`;
+            ctx.beginPath();
+            ctx.ellipse(
+                sh.x * (6 + altitude * 0.35),
+                sh.y * (6 + altitude * 0.35),
+                sz * 0.24 * (1 + (1 - ease) * 0.3),
+                sz * 0.19 * (1 + (1 - ease) * 0.3),
+                sh.angle,
+                0,
+                Math.PI * 2
+            );
+            ctx.fill();
+        }
 
         if (isDescending && r.landingAnim > 0.25) {
             const ringR = sz * (0.28 + (1 - ease) * 0.65);
@@ -10840,6 +10920,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         ? revealed &&
                         fpInBounds &&
                         !craterBlocked &&
+                        !isPodTileReserved(col, row, b) &&
                         (!existing || existing.type === 'pod') &&
                         !hasRoadAt(col, row) &&
                         !blockedWreck &&
