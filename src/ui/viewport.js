@@ -342,7 +342,7 @@ export const ViewportController = (function createViewportController() {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
         if (GameState.phase === 'ORBIT_SELECT') {
-            OrbitRenderer.render(ctx, width, height, timeSec);
+            OrbitRenderer.render(ctx, width, height, timeSec, dpr);
         } else if (GameState.phase === 'PROLOGUE') {
             PrologueEngine.render(ctx, width, height, dpr, timeSec);
         } else if (GameState.phase === 'MANIFEST') {

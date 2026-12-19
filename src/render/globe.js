@@ -1,6 +1,7 @@
 import { LANDING_ZONES } from '../data/config.js';
 import { GameState } from '../sim/state.js';
 import { AudioFX } from '../audio/audio.js';
+import { createMoonGlobeGL } from './moonGlobeGL.js';
 
 /* ===================================================================
          4. PHASE 1 RENDERER: PROCEDURAL 3D-PROJECTED LUNAR GLOBE
@@ -201,6 +202,16 @@ export const OrbitRenderer = (function createOrbitRenderer() {
 
     let projectedMarkers = [];
     let moonLayout = { cx: 0, cy: 0, radius: 200 };
+    let moonGlobeGL = null;
+    let moonGlobeAttempted = false;
+
+    GameState.subscribe((eventType) => {
+        if (eventType === 'PHASE_CHANGED' && GameState.phase !== 'ORBIT_SELECT') {
+            if (moonGlobeGL) moonGlobeGL.dispose();
+            moonGlobeGL = null;
+            moonGlobeAttempted = false;
+        }
+    });
 
     function computeLayout(width, height) {
         moonLayout.width = width;
@@ -998,11 +1009,21 @@ export const OrbitRenderer = (function createOrbitRenderer() {
         }
     }
 
-    function render(ctx, width, height, timeSec) {
+    function render(ctx, width, height, timeSec, dpr) {
         drawSpaceBackdrop(ctx, width, height, timeSec);
         drawOrbitalRing(ctx);
         drawOrbitPathHalf(ctx, false);
-        drawProceduralMoon(ctx);
+        if (!moonGlobeAttempted) {
+            moonGlobeAttempted = true;
+            moonGlobeGL = createMoonGlobeGL();
+        }
+        if (moonGlobeGL && moonGlobeGL.draw(
+            ctx, moonLayout, dpr, GameState.orbit.rotationLon, GameState.orbit.axialTilt, SUN
+        )) {
+            if (GameState.orbit.showGraticule) drawGraticuleLines(ctx);
+        } else {
+            drawProceduralMoon(ctx);
+        }
         drawOrbitPathHalf(ctx, true);
         drawLandingZoneMarkers(ctx, timeSec);
     }

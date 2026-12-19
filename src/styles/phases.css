@@ -16,6 +16,12 @@
 }
 
 /* --- PHASE 1 (ORBIT_SELECT) --- */
+.orbit-imagery-credit {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font: 10px var(--font-mono);
+}
+
 .orbit-controls {
   position: fixed;
   left: 20px;
