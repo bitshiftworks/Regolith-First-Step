@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-test('Prologue and Hunker share registered WebGL ground and fall back without double drawing', async () => {
+test('phase terrain renders in all lighting modes and falls back without double drawing', async () => {
     const previousDocument = globalThis.document;
     const previousWindow = globalThis.window;
     const uniforms = {};
@@ -113,8 +113,9 @@ test('Prologue and Hunker share registered WebGL ground and fall back without do
         assert.deepEqual(GameState.hunker, hunkerBefore);
         assert.deepEqual(GameState.builder.hazardDirector, hazardBefore);
         assert.deepEqual(target.images.map((image) => image.kind), ['webgl']);
-        assert.equal(uniforms.uAmbient, 0.03);
-        assert.deepEqual(uniforms.uSunDir, [0, 0, -1]);
+        assert.equal(uniforms.uAmbient, 0);
+        assert.ok(uniforms.uSunDir[2] < 0);
+        assert.equal(uniforms.uSunIntensity, 0);
         assert.ok(uniforms.uGroundTint[0] < 1 && uniforms.uGroundTint[2] <= 1);
         assert.equal(uniforms.uLightCount, 4);
         assert.equal(uniforms.uLightColor[15], 1);
@@ -143,7 +144,7 @@ test('Prologue and Hunker share registered WebGL ground and fall back without do
 
         GameState.committedSite = LANDING_ZONES[1];
         HunkerDownEngine.render(target, 960, 560, 2, 3);
-        assert.equal(uniforms.uAmbient, 0.10);
+        assert.equal(uniforms.uAmbient, 0.12);
         GameState.committedSite = LANDING_ZONES[0];
         HunkerDownEngine.render(target, 960, 560, 2, 3);
         assert.ok(uniforms.uSunDir[2] > 0);
@@ -157,7 +158,7 @@ test('Prologue and Hunker share registered WebGL ground and fall back without do
         assert.deepEqual(target.images.map((image) => image.kind), ['fallback']);
         assert.equal(target.images[0].width, 1920);
         const nightWash = target.fills.find((fill) => fill.w === 960 && fill.h === 560);
-        assert.ok(nightWash.style.startsWith('rgba(4, 4, 5, 0.3'));
+        assert.ok(nightWash.style.startsWith('rgba(4, 4, 5, 0.4'));
         assert.equal(target.depth, 0);
 
         BaseBuilderEngine.setLightingMode('Sweeping');
@@ -170,6 +171,34 @@ test('Prologue and Hunker share registered WebGL ground and fall back without do
         PrologueEngine.render(target, 800, 600, 1, 4);
         assert.deepEqual(target.images.map((image) => image.kind), ['fallback']);
         assert.equal(target.images[0].width, 800);
+        assert.equal(target.depth, 0);
+
+        GameState.committedSite = LANDING_ZONES[1];
+        GameState.phase = 'BASE_BUILDER';
+        BaseBuilderEngine.initColony(LANDING_ZONES[1], {}, 'standard', false, null);
+        BaseBuilderEngine.computeView(800, 600, 1);
+        for (const mode of ['Flat 2D', 'Fixed Raking', 'Sweeping']) {
+            BaseBuilderEngine.setLightingMode(mode);
+            for (const [solarHours, expectedIntensity] of [
+                [12, 1], [46, 0.84375], [48, 0.5], [50, 0.15625],
+                [60, 0], [94, 0.15625], [0, 0.5], [2, 0.84375],
+            ]) {
+                GameState.builder.solarHours = solarHours;
+                target.images.length = 0;
+                BaseBuilderEngine.render(target, 800, 600, 1, 4);
+                if (mode !== 'Flat 2D') {
+                    assert.ok(target.images.some((image) => image.kind === 'webgl'));
+                    assert.equal(uniforms.uSunIntensity, expectedIntensity);
+                } else {
+                    assert.ok(!target.images.some((image) => image.kind === 'webgl'));
+                }
+                assert.equal(target.depth, 0);
+            }
+        }
+        lostHandler({ preventDefault() {} });
+        target.images.length = 0;
+        BaseBuilderEngine.render(target, 800, 600, 1, 4);
+        assert.ok(!target.images.some((image) => image.kind === 'webgl'));
         assert.equal(target.depth, 0);
     } finally {
         if (previousDocument === undefined) delete globalThis.document;

@@ -18,6 +18,7 @@ uniform float uScale;
 uniform vec2 uWorldPad;
 uniform vec2 uMacroSize;
 uniform vec3 uSunDir;
+uniform float uSunIntensity;
 uniform float uAmbient;
 uniform vec3 uGroundTint;
 uniform sampler2D uDetailAlbedo;
@@ -48,7 +49,9 @@ void main() {
 
     float daylight = max(dot(normal, normalize(uSunDir)), 0.0);
     vec3 albedo = clamp(detailAlbedo * (macroAlbedo * 1.35 + 0.72), 0.0, 1.0);
-    vec3 color = albedo * (uAmbient + (1.0 - uAmbient) * daylight * 1.45) * uGroundTint;
+    vec3 color = albedo * (
+        uAmbient + (1.0 - uAmbient) * daylight * 1.45 * uSunIntensity
+    ) * uGroundTint;
 
     for (int i = 0; i < 8; i++) {
         if (float(i) >= uLightCount) break;
@@ -476,7 +479,7 @@ export function createRegolithTerrainGL(options = {}) {
 
         const names = [
             'uSize', 'uDpr', 'uViewCenter', 'uCamera', 'uScale', 'uWorldPad', 'uMacroSize',
-            'uSunDir', 'uAmbient', 'uGroundTint', 'uDetailAlbedo', 'uDetailNormal',
+            'uSunDir', 'uSunIntensity', 'uAmbient', 'uGroundTint', 'uDetailAlbedo', 'uDetailNormal',
             'uMacroAlbedo', 'uMacroNormal', 'uLightPos', 'uLightDir',
             'uLightColor', 'uLightRadius', 'uLightCount',
         ];
@@ -555,6 +558,7 @@ export function createRegolithTerrainGL(options = {}) {
                 gl.uniform2f(uniforms.uWorldPad, layout.worldPadX, layout.worldPadY);
                 gl.uniform2f(uniforms.uMacroSize, layout.worldWidth, layout.worldHeight);
                 gl.uniform3f(uniforms.uSunDir, layout.sun.x, layout.sun.y, layout.sun.z);
+                gl.uniform1f(uniforms.uSunIntensity, layout.sunIntensity ?? 1);
                 gl.uniform1f(uniforms.uAmbient, layout.ambient);
                 const tint = layout.groundTint || [1, 1, 1];
                 gl.uniform3f(uniforms.uGroundTint, tint[0], tint[1], tint[2]);

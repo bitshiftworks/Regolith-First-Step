@@ -429,10 +429,72 @@ export const OrbitRenderer = (function createOrbitRenderer() {
         ctx.fillStyle = 'rgba(245, 158, 11, 0.85)';
         const rawSunX = Math.cos(sunAngle) * (arrowOuter + 14) - 24;
         const minLocalX = -cx + 44;
+        const solarLabel = 'SOLAR VECTOR';
+        const solarLabelX = Math.max(minLocalX, rawSunX);
+        const solarLabelY = Math.sin(sunAngle) * (arrowOuter + 14) - 8;
+        const solarFont = '500 10px "IBM Plex Mono", monospace';
+        ctx.font = solarFont;
+        const solarLabelWidth = ctx.measureText(solarLabel).width;
+        const solarLabelHeight = 12;
+        let labelX = solarLabelX;
+        let labelY = solarLabelY;
+
+        const mare = LANDING_ZONES.find((zone) => zone.code === 'LZ-02');
+        if (mare) {
+            const marker = projectSpherePoint(mare.latDeg, mare.lonDeg);
+            if (marker.z > 0.04) {
+                const tagText = `${mare.code} ${mare.name.toUpperCase()}`;
+                ctx.font = '600 10px "IBM Plex Mono", monospace';
+                const boxW = ctx.measureText(tagText).width + 14;
+                const boxH = 20;
+                let dirX = marker.x >= 0 ? 1 : -1;
+                if (dirX > 0 && marker.sx + 36 + boxW > (moonLayout.width || window.innerWidth || 400) - 8) {
+                    dirX = -1;
+                } else if (dirX < 0 && marker.sx - 36 - boxW < 8) {
+                    dirX = 1;
+                }
+                const elbowX = dirX * 20;
+                const elbowY = marker.y < -0.55 ? 15 : -15;
+                const lineEndX = elbowX + dirX * 12;
+                const rawTagX = dirX > 0 ? lineEndX : lineEndX - boxW;
+                const minTagX = 8 - marker.sx;
+                const maxTagX = (moonLayout.width || window.innerWidth || 400) - boxW - 8 - marker.sx;
+                const tagX = Math.max(minTagX, Math.min(maxTagX, rawTagX));
+                const tagY = elbowY - boxH * 0.5;
+                const tagBounds = {
+                    left: marker.sx + tagX,
+                    right: marker.sx + tagX + boxW,
+                    top: marker.sy + tagY,
+                    bottom: marker.sy + tagY + boxH,
+                };
+                const offsets = [
+                    [0, -16], [0, 16], [-16, 0], [16, 0],
+                    [0, -28], [0, 28], [-32, 0], [32, 0],
+                ];
+                const overlapsTag = (x, y) => {
+                    const left = cx + x - solarLabelWidth * 0.5;
+                    const right = cx + x + solarLabelWidth * 0.5;
+                    const top = cy + y - solarLabelHeight * 0.5;
+                    const bottom = cy + y + solarLabelHeight * 0.5;
+                    return left < tagBounds.right + 4 &&
+                        right > tagBounds.left - 4 &&
+                        top < tagBounds.bottom + 4 &&
+                        bottom > tagBounds.top - 4;
+                };
+                const clearOffset = offsets.find(([dx, dy]) =>
+                    !overlapsTag(solarLabelX + dx, solarLabelY + dy));
+                if (clearOffset) {
+                    labelX += clearOffset[0];
+                    labelY += clearOffset[1];
+                }
+            }
+        }
+
+        ctx.font = solarFont;
         ctx.fillText(
-            'SOLAR VECTOR',
-            Math.max(minLocalX, rawSunX),
-            Math.sin(sunAngle) * (arrowOuter + 14) - 8
+            solarLabel,
+            labelX,
+            labelY
         );
 
         ctx.restore();

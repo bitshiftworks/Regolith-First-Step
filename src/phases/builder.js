@@ -16,6 +16,7 @@ import {
     getSunDirection,
     getSunAmbient,
     getSunShadowVector,
+    getTwilightFactor,
 } from '../render/regolithSun.js';
 
 import { getUnlockedMemos } from '../data/memos.js';
@@ -443,7 +444,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         patCanvas.width = 16;
         patCanvas.height = 16;
         const pctx = patCanvas.getContext('2d');
-        pctx.fillStyle = 'rgba(6, 10, 17, 0.89)';
+        pctx.fillStyle = 'rgb(6, 10, 17)';
         pctx.fillRect(0, 0, 16, 16);
         pctx.strokeStyle = 'rgba(34, 211, 238, 0.065)';
         pctx.lineWidth = 1;
@@ -538,6 +539,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
     function collectLocalLights(worldLeft, worldRight, worldTop, worldBottom) {
         const b = GameState.builder;
         const lights = [];
+        const twilightFactor = getTwilightFactor({
+            site: getLightingSite(),
+            solarHours: b.solarHours,
+        });
         const hub = getLanderCenter();
         lights.push({
             x: hub.x,
@@ -598,10 +603,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     dx: Math.cos(rover.facing || 0),
                     dy: Math.sin(rover.facing || 0),
                     dz: 0.18,
-                    r: 0.72,
-                    g: 0.88,
-                    b: 1.0,
-                    radius: 118,
+                    r: 0.72 * (1 + (1 - twilightFactor) * 0.22),
+                    g: 0.88 * (1 + (1 - twilightFactor) * 0.22),
+                    b: 1.0 * (1 + (1 - twilightFactor) * 0.22),
+                    radius: 118 + (1 - twilightFactor) * 18,
                 });
             });
         const centerX = (worldLeft + worldRight) / 2;
@@ -8109,29 +8114,6 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             ctx.stroke();
         }
 
-        // Soft headlight cone when moving
-        if (
-            bot.state === 'MOVING' ||
-            bot.state === 'RETURNING' ||
-            bot.state === 'HAULING_OUT' ||
-            bot.state === 'HAULING_BACK'
-        ) {
-            ctx.save();
-            ctx.rotate(bot.facing);
-            const beam = ctx.createRadialGradient(12, 0, 2, 34, 0, 44);
-            beam.addColorStop(0, 'rgba(56, 189, 248, 0.34)');
-            beam.addColorStop(1, 'rgba(56, 189, 248, 0)');
-            ctx.fillStyle = beam;
-            ctx.beginPath();
-            ctx.moveTo(8, -5);
-            ctx.lineTo(54, -22);
-            ctx.lineTo(54, 22);
-            ctx.lineTo(8, 5);
-            ctx.closePath();
-            ctx.fill();
-            ctx.restore();
-        }
-
         // Active 4s lidar scan sweep cone + concentric radar pulse rings while scanning
         if (bot.state === 'SCANNING') {
             const sweepA = timeSec * 5.2;
@@ -10522,7 +10504,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         ensureFogPattern();
 
         ctx.save();
-        ctx.fillStyle = fogPattern || 'rgba(6, 10, 17, 0.89)';
+        ctx.fillStyle = fogPattern || 'rgb(6, 10, 17)';
 
         // 1. Stylized orbital-scan fog mask on visible unrevealed tiles
         for (let r = minR; r <= maxR; r++) {
@@ -10659,6 +10641,12 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         if (!terrainCanvas) computeView(width, height, dpr);
 
+        const lightingSite = getLightingSite();
+        const twilightFactor = getTwilightFactor({
+            site: lightingSite,
+            solarHours: b.solarHours,
+        });
+
         // Space void backdrop outside the terrain apron
         ctx.fillStyle = '#050608';
         ctx.fillRect(0, 0, width, height);
@@ -10686,7 +10674,6 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         if (lightingMode !== REGOLITH_LIGHT_MODES.FLAT) {
             const gl = ensureRegolithGL();
             if (ensureRegolithBaked(gl)) {
-                const site = getLightingSite();
                 glGroundDrawn = gl.draw(ctx, {
                     width,
                     height,
@@ -10701,15 +10688,16 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     worldWidth: b.cols * TILE_SIZE + TERRAIN_PAD * 2,
                     worldHeight: b.rows * TILE_SIZE + TERRAIN_PAD * 2,
                     sun: getSunDirection({
-                        site,
+                        site: lightingSite,
                         solarHours: b.solarHours,
                         mode: lightingMode,
                     }),
                     ambient: getSunAmbient({
-                        site,
+                        site: lightingSite,
                         solarHours: b.solarHours,
                         mode: lightingMode,
                     }),
+                    sunIntensity: twilightFactor,
                     lights: collectLocalLights(worldLeft, worldRight, worldTop, worldBottom),
                 }) === true;
             }
@@ -11350,9 +11338,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         ctx.restore();
 
         // 10. Airless Lunar Night Shadow Wash (screen-space atmosphere)
-        const darkness = Math.max(0, (1 - b.solarFactor) * 0.56);
-        if (darkness > 0.04) {
-            ctx.fillStyle = `rgba(4, 4, 5, ${darkness.toFixed(3)})`;
+        const polarSite = getProfile().cycleMode === 'polar';
+        const nightFactor = polarSite ? 1 - b.solarFactor : 1 - twilightFactor;
+        const darkness = Math.max(0, nightFactor * (polarSite || !glGroundDrawn ? 0.56 : 0.08));
+        if (darkness > 0.001) {
+            ctx.fillStyle = `rgba(4, 4, 5, ${darkness.toFixed(4)})`;
             ctx.fillRect(0, 0, width, height);
         }
 

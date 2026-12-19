@@ -12,6 +12,7 @@ import {
     getSunDirection,
     getSunAmbient,
     getSunShadowVector,
+    getTwilightFactor,
 } from '../render/regolithSun.js';
 
 /* ===================================================================
@@ -755,6 +756,7 @@ export const PrologueEngine = (function createPrologueEngine() {
             worldWidth: extent,
             worldHeight: extent,
             sun: getSunDirection(lighting),
+            sunIntensity: ground?.twilightFactor ?? getTwilightFactor(lighting),
             ambient: getSunAmbient(lighting),
             groundTint: ground?.tint,
             lights: [
@@ -2195,6 +2197,13 @@ export const PrologueEngine = (function createPrologueEngine() {
         } else {
             if (terrainDirty) bakeTerrainCanvas();
             ctx.drawImage(terrainCanvas, 0, 0, width, height);
+            if (!opts.drawGroundOverlay) {
+                const darkness = (1 - getTwilightFactor(lighting)) * 0.56;
+                if (darkness > 0.001) {
+                    ctx.fillStyle = `rgba(4, 4, 5, ${darkness})`;
+                    ctx.fillRect(0, 0, width, height);
+                }
+            }
         }
         if (opts.drawGroundOverlay) opts.drawGroundOverlay(ctx, width, height, glGroundDrawn);
 

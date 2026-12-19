@@ -7,6 +7,7 @@ import {
     getSunDirection,
     getSunAmbient,
     getSunShadowVector,
+    getTwilightFactor,
 } from '../src/render/regolithSun.js';
 import { createRegolithTerrainGL, sampleCraterProfile } from '../src/render/regolithTerrainGL.js';
 import { generateWorldCraters } from '../src/sim/craters.js';
@@ -66,7 +67,55 @@ test('LZ-02 and LZ-03 separate lunar day and night ambient', () => {
     assert.ok(mareNight.z < 0);
     assert.ok(farNight.z < 0);
     assert.ok(getSunAmbient({ site: mare, solarHours: 72, mode: REGOLITH_LIGHT_MODES.SWEEPING }) >= 0.08);
-    assert.ok(getSunAmbient({ site: farSide, solarHours: 72, mode: REGOLITH_LIGHT_MODES.SWEEPING }) <= 0.04);
+    assert.equal(getSunAmbient({ site: farSide, solarHours: 72, mode: REGOLITH_LIGHT_MODES.SWEEPING }), 0);
+});
+
+test('lunar sunset and sunrise use continuous monotonic twilight ramps', () => {
+    const mare = { id: 'mid-latitudes-mare' };
+    const farSide = { id: 'far-side-basin' };
+    const sample = (solarHours) => ({
+        sun: getSunDirection({ site: mare, solarHours, mode: REGOLITH_LIGHT_MODES.SWEEPING }),
+        ambient: getSunAmbient({ site: mare, solarHours, mode: REGOLITH_LIGHT_MODES.SWEEPING }),
+        twilight: getTwilightFactor({ site: mare, solarHours }),
+    });
+
+    let previous = sample(44);
+    for (let solarHours = 44.25; solarHours <= 52; solarHours += 0.25) {
+        const current = sample(solarHours);
+        assert.ok(current.sun.z <= previous.sun.z + 1e-9, 'sunlight should fade monotonically at sunset');
+        assert.ok(current.ambient <= previous.ambient + 1e-9, 'ambient should fade monotonically at sunset');
+        assert.ok(current.twilight <= previous.twilight + 1e-9);
+        previous = current;
+    }
+
+    previous = sample(-4);
+    for (let solarHours = -3.75; solarHours <= 4; solarHours += 0.25) {
+        const current = sample(solarHours);
+        assert.ok(current.sun.z >= previous.sun.z - 1e-9, 'sunlight should rise monotonically at dawn');
+        assert.ok(current.ambient >= previous.ambient - 1e-9, 'ambient should rise monotonically at dawn');
+        assert.ok(current.twilight >= previous.twilight - 1e-9);
+        previous = current;
+    }
+
+    const sunsetBefore = getSunDirection({ site: mare, solarHours: 48 - 1e-6 });
+    const sunsetAfter = getSunDirection({ site: mare, solarHours: 48 + 1e-6 });
+    const sunriseBefore = getSunDirection({ site: mare, solarHours: 96 - 1e-6 });
+    const sunriseAfter = getSunDirection({ site: mare, solarHours: 1e-6 });
+    assert.ok(Math.hypot(
+        sunsetBefore.x - sunsetAfter.x,
+        sunsetBefore.y - sunsetAfter.y,
+        sunsetBefore.z - sunsetAfter.z
+    ) < 1e-5);
+    assert.ok(Math.hypot(
+        sunriseBefore.x - sunriseAfter.x,
+        sunriseBefore.y - sunriseAfter.y,
+        sunriseBefore.z - sunriseAfter.z
+    ) < 1e-5);
+    assert.equal(getSunAmbient({
+        site: farSide,
+        solarHours: 72,
+        mode: REGOLITH_LIGHT_MODES.SWEEPING,
+    }), 0, 'LZ-03 has no Earthshine ambient outside local lights');
 });
 
 test('sun lighting is deterministic, pause-safe, fixed-raking, and flat-2D compatible', () => {

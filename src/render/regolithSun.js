@@ -5,8 +5,12 @@ export const REGOLITH_LIGHT_MODES = Object.freeze({
 });
 
 export const POLAR_360_CYCLE_SOL_HOURS = 14 * 24;
-export const EARTHSHINE_AMBIENT = 0.10;
-export const FAR_SIDE_NIGHT_AMBIENT = 0.03;
+export const EARTHSHINE_AMBIENT = 0.12;
+export const FAR_SIDE_NIGHT_AMBIENT = 0;
+const LUNAR_CYCLE_HOURS = 96;
+const TWILIGHT_BUFFER_HOURS = 4;
+const NIGHT_ELEVATION = -2 * Math.PI / 180;
+const DAY_AMBIENT = 0.24;
 
 function normalizeMode(mode) {
     if (mode === REGOLITH_LIGHT_MODES.FIXED) return REGOLITH_LIGHT_MODES.FIXED;
@@ -31,7 +35,42 @@ function normalizeVector(x, y, z) {
     return { x: x / length, y: y / length, z: z / length };
 }
 
-export function getSunDirection({ site, simClock = 0, solarHours = 0, mode } = {}) {
+function smoothstep(edge0, edge1, value) {
+    const t = Math.max(0, Math.min(1, (value - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+}
+
+function getClockHours(solarHours, simClock) {
+    return Number.isFinite(solarHours) ? solarHours : (Number(simClock) || 0) / 3600;
+}
+
+function getLunarPhase(clockHours) {
+    return ((clockHours % LUNAR_CYCLE_HOURS) + LUNAR_CYCLE_HOURS) % LUNAR_CYCLE_HOURS
+        / LUNAR_CYCLE_HOURS;
+}
+
+export function getTwilightFactor({ site, simClock = 0, solarHours = null } = {}) {
+    if (normalizeSite(site) === 'south-pole-rim') return 1;
+    const phaseHours = getLunarPhase(getClockHours(solarHours, simClock)) * LUNAR_CYCLE_HOURS;
+    const dawnHours = phaseHours <= LUNAR_CYCLE_HOURS / 2
+        ? phaseHours
+        : phaseHours - LUNAR_CYCLE_HOURS;
+    if (phaseHours < TWILIGHT_BUFFER_HOURS ||
+        phaseHours > LUNAR_CYCLE_HOURS - TWILIGHT_BUFFER_HOURS) {
+        return smoothstep(-TWILIGHT_BUFFER_HOURS, TWILIGHT_BUFFER_HOURS, dawnHours);
+    }
+    if (phaseHours <= LUNAR_CYCLE_HOURS / 2 - TWILIGHT_BUFFER_HOURS) return 1;
+    if (phaseHours < LUNAR_CYCLE_HOURS / 2 + TWILIGHT_BUFFER_HOURS) {
+        return 1 - smoothstep(
+            LUNAR_CYCLE_HOURS / 2 - TWILIGHT_BUFFER_HOURS,
+            LUNAR_CYCLE_HOURS / 2 + TWILIGHT_BUFFER_HOURS,
+            phaseHours
+        );
+    }
+    return 0;
+}
+
+export function getSunDirection({ site, simClock = 0, solarHours = null, mode } = {}) {
     const siteId = normalizeSite(site);
     const safeMode = normalizeMode(mode);
     const surfaceSun = site?.surfaceTheme?.sunVec || (
@@ -58,7 +97,7 @@ export function getSunDirection({ site, simClock = 0, solarHours = 0, mode } = {
 
     if (siteId === 'south-pole-rim') {
         const cycle = POLAR_360_CYCLE_SOL_HOURS;
-        const clockHours = Number.isFinite(solarHours) ? solarHours : (Number(simClock) || 0) / 3600;
+        const clockHours = getClockHours(solarHours, simClock);
         const phase = ((clockHours % cycle) + cycle) % cycle / cycle;
         const azimuth = phase * Math.PI * 2;
         const elevationPhase = 0.5 + 0.5 * Math.sin(phase * Math.PI * 2);
@@ -70,21 +109,17 @@ export function getSunDirection({ site, simClock = 0, solarHours = 0, mode } = {
         );
     }
 
-    const cycle = 96;
-    const clockHours = Number.isFinite(solarHours) ? solarHours : (Number(simClock) || 0) / 3600;
-    const phase = ((clockHours % cycle) + cycle) % cycle / cycle;
-    const daylight = phase < 0.5;
-    const arcPhase = daylight ? phase / 0.5 : 0;
-    const elevation = daylight
-        ? (35 + 10 * Math.sin(arcPhase * Math.PI)) * Math.PI / 180
-        : 0;
-    const azimuth = daylight
-        ? -Math.PI * 0.82 + arcPhase * Math.PI * 1.64
-        : 0;
+    const clockHours = getClockHours(solarHours, simClock);
+    const phase = getLunarPhase(clockHours);
+    const daylightFactor = getTwilightFactor({ site, solarHours: clockHours });
+    const daytimeProgress = Math.min(1, phase * 2);
+    const daytimeElevation = (35 + 10 * Math.sin(daytimeProgress * Math.PI)) * Math.PI / 180;
+    const elevation = NIGHT_ELEVATION
+        + (daytimeElevation - NIGHT_ELEVATION) * daylightFactor;
+    const azimuth = phase < 0.5
+        ? -Math.PI * 0.82 + smoothstep(0, 1, phase * 2) * Math.PI * 1.64
+        : Math.PI * 0.82 + smoothstep(0, 1, (phase - 0.5) * 2) * Math.PI * 0.36;
 
-    if (!daylight) {
-        return normalizeVector(0, 0, -0.02);
-    }
     return normalizeVector(
         Math.cos(azimuth) * Math.cos(elevation),
         Math.sin(azimuth) * Math.cos(elevation),
@@ -92,16 +127,17 @@ export function getSunDirection({ site, simClock = 0, solarHours = 0, mode } = {
     );
 }
 
-export function getSunAmbient({ site, simClock = 0, solarHours = 0, mode } = {}) {
-    const sun = getSunDirection({ site, simClock, solarHours, mode });
+export function getSunAmbient({ site, simClock = 0, solarHours = null, mode } = {}) {
     const siteId = normalizeSite(site);
-    if (sun.z > 0.05) return 0.24;
-    if (siteId === 'mid-latitudes-mare') return EARTHSHINE_AMBIENT;
-    if (siteId === 'far-side-basin') return FAR_SIDE_NIGHT_AMBIENT;
-    return 0.24;
+    if (siteId === 'south-pole-rim') return DAY_AMBIENT;
+    const nightAmbient = siteId === 'mid-latitudes-mare'
+        ? EARTHSHINE_AMBIENT
+        : FAR_SIDE_NIGHT_AMBIENT;
+    const daylightFactor = getTwilightFactor({ site, simClock, solarHours });
+    return nightAmbient + (DAY_AMBIENT - nightAmbient) * daylightFactor;
 }
 
-export function getSunShadowVector({ site, simClock = 0, solarHours = 0, mode, distance = 1 } = {}) {
+export function getSunShadowVector({ site, simClock = 0, solarHours = null, mode, distance = 1 } = {}) {
     const sun = getSunDirection({ site, simClock, solarHours, mode });
     const length = Math.hypot(sun.x, sun.y) || 1;
     const factor = distance / length;

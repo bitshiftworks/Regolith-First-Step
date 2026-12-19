@@ -4,6 +4,7 @@ import { MissionArchive } from '../sim/archive.js';
 import { GameState } from '../sim/state.js';
 import { ActiveSave } from '../sim/save.js';
 import { PrologueEngine } from './prologue.js';
+import { getTwilightFactor } from '../render/regolithSun.js';
 
 import { isAssistEnabled, tickAssistHints } from '../sim/hints.js';
 
@@ -1159,16 +1160,25 @@ export const HunkerDownEngine = (function createHunkerDownEngine() {
             });
         }
 
+        const solarHours = 12 + elapsedHours;
+        const twilightFactor = getTwilightFactor({
+            site: GameState.committedSite || LANDING_ZONES[0],
+            solarHours,
+        });
+
         return {
-            solarHours: 12 + elapsedHours,
+            solarHours,
+            twilightFactor,
             tint: [1 - dust * 0.04, 1 - dust * 0.025, 1 - dust * 0.015],
             landerLightScale: power,
             lights,
         };
     }
 
-    function drawGroundAtmosphere(ctx, width, height, h, prof, elapsedFrac, glGroundDrawn) {
-        const darkness = elapsedFrac * prof.nightDarkness * (glGroundDrawn ? 0.14 : 0.65);
+    function drawGroundAtmosphere(ctx, width, height, h, prof, elapsedFrac, twilightFactor, glGroundDrawn) {
+        const isPolarSite = (GameState.committedSite || LANDING_ZONES[0]).id === 'south-pole-rim';
+        const nightFactor = isPolarSite ? elapsedFrac : 1 - twilightFactor;
+        const darkness = nightFactor * prof.nightDarkness * (glGroundDrawn ? 0.08 : 0.65);
         if (darkness > 0.001) {
             ctx.fillStyle = `rgba(4, 4, 5, ${darkness})`;
             ctx.fillRect(0, 0, width, height);
@@ -1210,11 +1220,21 @@ export const HunkerDownEngine = (function createHunkerDownEngine() {
         const elapsedHours = Math.max(0, Math.min(h.hoursTotal, h.hoursTotal - h.hoursRemaining));
         const elapsedFrac = h.hoursTotal > 0 ? elapsedHours / h.hoursTotal : 0;
 
+        const groundLighting = getGroundLighting(h, elapsedHours);
         PrologueEngine.render(ctx, width, height, dpr, timeSec, {
             hideAstronaut: false,
-            groundLighting: getGroundLighting(h, elapsedHours),
+            groundLighting,
             drawGroundOverlay: (groundCtx, w, heightPx, glGroundDrawn) =>
-                drawGroundAtmosphere(groundCtx, w, heightPx, h, prof, elapsedFrac, glGroundDrawn),
+                drawGroundAtmosphere(
+                    groundCtx,
+                    w,
+                    heightPx,
+                    h,
+                    prof,
+                    elapsedFrac,
+                    groundLighting.twilightFactor,
+                    glGroundDrawn
+                ),
         });
 
         // Draw interactive Solar Panel wings & Flat Beacon Spot
