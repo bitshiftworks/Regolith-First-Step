@@ -78,7 +78,9 @@ VITE_FIREBASE_APP_ID
 VITE_FIREBASE_MEASUREMENT_ID
 ```
 
-`VITE_FIREBASE_MEASUREMENT_ID` is optional for Auth and Firestore. Firestore initialization uses the `(default)` database. Cloud saves are written only after explicit saves, selected milestones/launches, or an eligible change has remained idle for a 120-second debounce; the 20-second local autosave never writes to Firestore. If this device and the cloud both contain a save, the game asks which copy to keep.
+`VITE_FIREBASE_MEASUREMENT_ID` is optional for Auth and Firestore. Firestore initialization uses the `(default)` database. Cloud saves are written only after explicit saves, selected milestones/launches, or an eligible change has remained idle for a 120-second debounce; the 20-second local autosave normally never writes to Firestore. If this device and the cloud both contain a save, the game asks which copy to keep.
+
+The account menu offers retry after a failed or timed-out cloud check. An older cloud colony can only be replaced after explicit confirmation; if no valid local colony exists yet, the first fresh local save performs the one-time replacement. The replacement rechecks that the cloud colony is still older, and local saves remain untouched.
 
 Enable the Google provider in Firebase Authentication and add the production Vercel domain to Firebase's authorized domains. Sign-in uses a popup; it does not silently switch to redirect authentication.
 

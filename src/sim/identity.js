@@ -38,7 +38,7 @@ export async function signOutCurrentUser() {
   return authSdk.signOut(auth);
 }
 
-export async function ensureStudioProfile(user, requestGamertag) {
+export async function ensureStudioProfile(user, requestGamertag, { retry = false } = {}) {
   if (!user || !user.uid) {
     throw new Error('A signed-in account is required to create a studio profile.');
   }
@@ -53,7 +53,7 @@ export async function ensureStudioProfile(user, requestGamertag) {
   const existingProfile = await firestoreSdk.getDoc(profileRef);
   if (existingProfile.exists()) return existingProfile.data();
 
-  if (promptedUserIds.has(user.uid)) return null;
+  if (promptedUserIds.has(user.uid) && !retry) return null;
   promptedUserIds.add(user.uid);
 
   let input = await requestGamertag(user);
