@@ -17,7 +17,7 @@ export const ActiveSave = (function createActiveSave() {
   const STORAGE_KEY = 'regolith_first_step_active_save_v2';
   const SLOT_INDEX_KEY = 'regolith_first_step_slot_index_v1';
   const SLOT_KEY_PREFIX = 'regolith_first_step_slot_';
-  const SAVE_VERSION = 3;
+  const SAVE_VERSION = 4;
   const SAVE_STATUS = {
     CURRENT: 'current',
     RESET_REQUIRED: 'reset_required',
@@ -52,7 +52,9 @@ export const ActiveSave = (function createActiveSave() {
 
   function getSaveStatus(data) {
     if (!data || typeof data !== 'object') return SAVE_STATUS.INVALID;
-    if (data.version === 2) return SAVE_STATUS.RESET_REQUIRED;
+    if (Number.isInteger(data.version) && data.version > 0 && data.version < SAVE_VERSION) {
+      return SAVE_STATUS.RESET_REQUIRED;
+    }
     if (data.version !== SAVE_VERSION) return SAVE_STATUS.INVALID;
     if (!PHASES.includes(data.phase) || data.phase === 'ORBIT_SELECT') {
       return SAVE_STATUS.INVALID;
@@ -387,6 +389,8 @@ export const ActiveSave = (function createActiveSave() {
             .map((j) => ({
               col: j.col,
               row: j.row,
+              w: 2,
+              h: 2,
               progress: Math.max(0, Math.min(1, Number(j.progress) || 0)),
               duration: Number(j.duration) || 4.0,
             }))
@@ -1002,7 +1006,7 @@ export const ActiveSave = (function createActiveSave() {
       if (!checked) {
         console.warn(
           lastSaveStatus === SAVE_STATUS.RESET_REQUIRED
-            ? '[REGOLITH IMPORT] Pre-P5 v2 save requires a fresh LZ-01 colony; source was left unchanged.'
+            ? '[REGOLITH IMPORT] Older save requires a fresh LZ-01 colony; source was left unchanged.'
             : '[REGOLITH IMPORT] Invalid or incompatible save file.'
         );
         return false;

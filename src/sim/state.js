@@ -184,7 +184,7 @@ export const GameState = {
         tiles: [], // Array of { isPrepped: boolean }
         sitePrepJobs: [], // Active 4s grading/sintering jobs { col, row, progress, duration }
         revealedCount: 0,
-        anomalies: [], // { id, type: 'ice'|'vein'|'wreckage', col, row, discovered, scanned, rewardIndex, rewardText }
+        anomalies: [], // Ice/vein use vertex vx,vy; wreckage uses tile col,row.
         wreckageScannedCount: 0,
         surveyBot: {
             x: 0,

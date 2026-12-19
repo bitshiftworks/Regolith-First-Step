@@ -30,10 +30,16 @@ import {
     isTileBlockedByCrater,
     isFootprintBlockedByCrater,
     isTileInCraterRimAnnulus,
+    isVertexInCraterRimAnnulus,
     ensureCraterNames,
 } from '../sim/craters.js';
 
-import { rebuildLogisticsGraph, findRoverPath, getRoverPathLayoutKey } from '../sim/logisticsGraph.js';
+import {
+    rebuildLogisticsGraph,
+    findRoverPath,
+    getRoverPathLayoutKey,
+    isInCoreUmbilical,
+} from '../sim/logisticsGraph.js';
 import {
     WATER_BALANCE,
     getFootprintSize,
@@ -41,6 +47,8 @@ import {
     getFootprintCenterPx,
     getStructureCoveringTile,
     checkFootprintClear,
+    getAnomaliesAtTile,
+    discoverAnomaliesAtTile,
     getAnomalyNearFootprint,
     addCappedResource,
     ensureV2Resources,
@@ -277,6 +285,14 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const lander = getLanderStructure();
         const { w, h } = getFootprintSize(lander, BUILD_CATALOG);
         return getFootprintCenterPx(lander.col, lander.row, w, h, TILE_SIZE);
+    }
+
+    function getStructureCenterTile(struct) {
+        const { w, h } = getFootprintSize(struct, BUILD_CATALOG);
+        return {
+            col: struct.col + Math.floor(w / 2),
+            row: struct.row + Math.floor(h / 2),
+        };
     }
 
     function getLanderDockTile(fromCol, fromRow) {
@@ -744,10 +760,40 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         tiles[idx].isPrepped = Boolean(val);
     }
 
-    function getSitePrepJobAt(col, row) {
+    function isFootprintPrepped(col, row, w, h) {
+        for (let dy = 0; dy < h; dy++) {
+            for (let dx = 0; dx < w; dx++) {
+                if (!isTilePrepped(col + dx, row + dy)) return false;
+            }
+        }
+        return true;
+    }
+
+    function setFootprintPrepped(col, row, w, h, val) {
+        for (let dy = 0; dy < h; dy++) {
+            for (let dx = 0; dx < w; dx++) setTilePrepped(col + dx, row + dy, val);
+        }
+    }
+
+    function getSitePrepJobAt(col, row, w = 1, h = 1) {
         const b = GameState.builder;
         if (!Array.isArray(b.sitePrepJobs)) return null;
-        return b.sitePrepJobs.find((j) => j.col === col && j.row === row) || null;
+        return b.sitePrepJobs.find((job) => {
+            const jobW = job.w || 2;
+            const jobH = job.h || 2;
+            return (
+                col < job.col + jobW &&
+                col + w > job.col &&
+                row < job.row + jobH &&
+                row + h > job.row
+            );
+        }) || null;
+    }
+
+    function getFootprintChebyshevDistance(col, row, w, h, otherCol, otherRow, otherW, otherH) {
+        const dx = Math.max(otherCol - (col + w - 1), 0, col - (otherCol + otherW - 1));
+        const dy = Math.max(otherRow - (row + h - 1), 0, row - (otherRow + otherH - 1));
+        return Math.max(dx, dy);
     }
 
     function isTier2Unlocked() {
@@ -773,13 +819,27 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     function isLaunchComplexSiteValid(col, row) {
         const b = GameState.builder;
-        if (!isRevealed(col, row)) {
+        const fw = BUILD_CATALOG.launch_complex.w;
+        const fh = BUILD_CATALOG.launch_complex.h;
+        if (!isFootprintInBounds(col, row, fw, fh, b.activeTier || 1)) {
+            return { ok: false, reason: 'FOOTPRINT OUT OF BOUNDS' };
+        }
+        const footprint = getOccupiedTiles(col, row, fw, fh);
+        if (footprint.some(({ col: tileCol, row: tileRow }) => !isRevealed(tileCol, tileRow))) {
             return { ok: false, reason: 'SCAN SECTOR FIRST' };
         }
-        if (isCraterTile(col, row) || getAnomalyAt(col, row)) {
+        if (
+            isFootprintBlockedByCrater(col, row, fw, fh, b.craters) ||
+            footprint.some(({ col: tileCol, row: tileRow }) =>
+                getAnomaliesAtTile(tileCol, tileRow, b.anomalies).length > 0
+            )
+        ) {
             return { ok: false, reason: 'CRATER / OBSTRUCTED' };
         }
-        const landerDist = getLanderFootprintDistance(col, row);
+        let landerDist = Infinity;
+        footprint.forEach(({ col: tileCol, row: tileRow }) => {
+            landerDist = Math.min(landerDist, getLanderFootprintDistance(tileCol, tileRow));
+        });
         if (landerDist < MTV_CONFIG.minLanderDist) {
             return {
                 ok: false,
@@ -787,9 +847,13 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             };
         }
         const nearHab = b.structures.some(
-            (s) =>
-                s.type === 'habitat' &&
-                Math.max(Math.abs(col - s.col), Math.abs(row - s.row)) < MTV_CONFIG.minHabitatDist
+            (s) => {
+                if (s.type !== 'habitat') return false;
+                const { w: habW, h: habH } = getFootprintSize(s, BUILD_CATALOG);
+                return getFootprintChebyshevDistance(
+                    col, row, fw, fh, s.col, s.row, habW, habH
+                ) < MTV_CONFIG.minHabitatDist;
+            }
         );
         if (nearHab) {
             return {
@@ -797,10 +861,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 reason: `BLAST ZONE: ${MTV_CONFIG.minHabitatDist}+ TILES FROM HABITATS`,
             };
         }
-        if (getSitePrepJobAt(col, row)) {
+        if (getSitePrepJobAt(col, row, fw, fh)) {
             return { ok: false, reason: 'SITE PREP IN PROGRESS' };
         }
-        if (!isTilePrepped(col, row)) {
+        if (!isFootprintPrepped(col, row, fw, fh)) {
             return { ok: false, reason: 'PREP SITE FIRST (12t)' };
         }
         return { ok: true, reason: 'LAUNCH SITE READY' };
@@ -845,7 +909,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         while (queue.length > 0) {
             const [c, r] = queue.shift();
-            if (Math.abs(c - pad.col) + Math.abs(r - pad.row) === 1) {
+            const { w: padW, h: padH } = getFootprintSize(pad, BUILD_CATALOG);
+            const touchesPadCardinally = getOccupiedTiles(pad.col, pad.row, padW, padH)
+                .some((tile) => Math.abs(tile.col - c) + Math.abs(tile.row - r) === 1);
+            if (touchesPadCardinally) {
                 return true;
             }
             for (let i = 0; i < dirs.length; i++) {
@@ -889,7 +956,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             return false;
         }
 
-        const padPos = tileCenter(pad.col, pad.row);
+        const { w: padW, h: padH } = getFootprintSize(pad, BUILD_CATALOG);
+        const padPos = getFootprintCenterPx(pad.col, pad.row, padW, padH, TILE_SIZE);
         if (mp.stage === 0) {
             if (
                 b.resources.regolith < MTV_CONFIG.stage1Regolith ||
@@ -1099,6 +1167,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
     function startSitePrep(col, row) {
         const b = GameState.builder;
         const code = coordCode(col, row);
+        const { w, h } = getFootprintSize(BUILD_CATALOG.landing_pad, BUILD_CATALOG);
         if (!b.initialized || b.lifeSupport.colonyLost) return false;
         if (!isTier2Unlocked()) {
             AudioFX.playAlert();
@@ -1110,37 +1179,45 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             );
             return false;
         }
-        if (!isRevealed(col, row) || isCraterTile(col, row) || getAnomalyAt(col, row)) {
+        if (
+            !isFootprintInBounds(col, row, w, h, b.activeTier || 1) ||
+            !isFootprintRevealed(col, row, w, h) ||
+            isFootprintBlockedByCrater(col, row, w, h, b.craters) ||
+            getAnomaliesOnFootprint(col, row, w, h).length > 0
+        ) {
             AudioFX.playAlert();
             GameState.showToast(
                 'REQUIRES SURVEYED FLAT TERRAIN — SCAN SECTOR FIRST',
-                `Sector [${code}] is unexplored or obstructed by a crater/anomaly. Choose surveyed flat regolith.`,
+                `Landing Pad footprint at [${code}] must be fully surveyed, crater-clear, and anomaly-free.`,
                 'amber',
                 4.5
             );
             return false;
         }
-        if (getStructureAt(col, row) || getSupplyPodAt(col, row)) {
+        const footprint = getOccupiedTiles(col, row, w, h);
+        if (footprint.some(({ col: tileCol, row: tileRow }) =>
+            getStructureAt(tileCol, tileRow) || getSupplyPodAt(tileCol, tileRow)
+        )) {
             AudioFX.playAlert();
             GameState.showToast(
                 `TILE OCCUPIED · [${code}]`,
-                'Cannot grade & sinter an occupied tile.',
+                'Cannot grade & sinter an occupied 2×2 Landing Pad footprint.',
                 'amber',
                 3.5
             );
             return false;
         }
-        if (isTilePrepped(col, row)) {
+        if (isFootprintPrepped(col, row, w, h)) {
             AudioFX.playStepTap();
             GameState.showToast(
                 `SITE ALREADY PREPPED · [${code}]`,
-                'Sintered apron is ready — select LANDING PAD in the Build Bar to construct here.',
+                'The full 2×2 sintered apron is ready — select LANDING PAD in the Build Bar.',
                 'cyan',
                 3.8
             );
             return false;
         }
-        if (getSitePrepJobAt(col, row)) {
+        if (getSitePrepJobAt(col, row, w, h)) {
             AudioFX.playStepTap();
             return false;
         }
@@ -1156,20 +1233,18 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             return false;
         }
         b.resources.regolith = Math.max(0, b.resources.regolith - PREP_COST);
-        if (hasRoadAt(col, row)) {
-            const rk = roadKey(col, row);
-            b.roads = b.roads.filter((k) => k !== rk);
-        }
+        const footprintKeys = new Set(footprint.map(({ col: tileCol, row: tileRow }) => roadKey(tileCol, tileRow)));
+        b.roads = b.roads.filter((key) => !footprintKeys.has(key));
         if (!Array.isArray(b.sitePrepJobs)) b.sitePrepJobs = [];
-        b.sitePrepJobs.push({ col, row, progress: 0, duration: 4.0 });
-        const pos = tileCenter(col, row);
+        b.sitePrepJobs.push({ col, row, w, h, progress: 0, duration: 4.0 });
+        const pos = getFootprintCenterPx(col, row, w, h, TILE_SIZE);
         b.ripples.push({ x: pos.x, y: pos.y, age: 0, maxAge: 1.0, color: '#38bdf8' });
         AudioFX.playSelect();
         GameState.showToast(
             `GRADING & SINTERING SITE · [${code}]`,
             b.paused
-                ? 'Site prep queued (−12t Regolith). Unpause to run 4s apron sintering.'
-                : 'Spent 12t Regolith. Compacting & sintering flat Landing Pad apron (4s)...',
+                ? 'Site prep queued (−12t Regolith). Unpause to sinter the full 2×2 apron (4s).'
+                : 'Spent 12t Regolith. Compacting & sintering the full 2×2 Landing Pad apron (4s)...',
             'cyan',
             4.2
         );
@@ -1247,13 +1322,43 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
     }
 
     function getAnomalyAt(col, row) {
-        return (
-            GameState.builder.anomalies.find((a) => a.col === col && a.row === row) || null
-        );
+        const anomalies = getAnomaliesAtTile(col, row, GameState.builder.anomalies);
+        const wreckage = anomalies.find((anomaly) => anomaly.type === 'wreckage');
+        if (wreckage) return wreckage;
+        return anomalies
+            .filter((anomaly) => anomaly.discovered)
+            .sort((a, b) => {
+                const da = Math.hypot(a.vx - col - 0.5, a.vy - row - 0.5);
+                const db = Math.hypot(b.vx - col - 0.5, b.vy - row - 0.5);
+                return da - db ||
+                    a.vx - b.vx ||
+                    a.vy - b.vy ||
+                    String(a.id || '').localeCompare(String(b.id || ''));
+            })[0] || null;
     }
 
-    function hasRevealedAnomalyNear(col, row, type) {
-        return Boolean(getRevealedAnomalyNear(col, row, type));
+    function getAnomaliesOnFootprint(col, row, w, h) {
+        const found = new Set();
+        for (let dy = 0; dy < h; dy++) {
+            for (let dx = 0; dx < w; dx++) {
+                getAnomaliesAtTile(col + dx, row + dy, GameState.builder.anomalies)
+                    .forEach((anomaly) => found.add(anomaly));
+            }
+        }
+        return Array.from(found);
+    }
+
+    function isFootprintRevealed(col, row, w, h) {
+        for (let dy = 0; dy < h; dy++) {
+            for (let dx = 0; dx < w; dx++) {
+                if (!isRevealed(col + dx, row + dy)) return false;
+            }
+        }
+        return true;
+    }
+
+    function hasRevealedAnomalyNear(col, row, type, w = 1, h = 1) {
+        return Boolean(getRevealedAnomalyNear(col, row, type, w, h));
     }
 
     function getRevealedAnomalyNear(col, row, type, w = 1, h = 1) {
@@ -1279,11 +1384,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     b.revealed[idx] = 1;
                     b.revealedCount += 1;
                     newlyRevealed += 1;
-                    const anom = getAnomalyAt(c, r);
-                    if (anom && !anom.discovered) {
-                        anom.discovered = true;
-                        discoveredAnomalies.push(anom);
-                    }
+                    discoveredAnomalies.push(...discoverAnomaliesAtTile(c, r, b.anomalies));
                 }
             }
         }
@@ -1308,6 +1409,69 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             pct: total > 0 ? Math.round((revealed / total) * 100) : 0,
             size: bounds.size,
         };
+    }
+
+    function getVertexTiles(vx, vy) {
+        return [
+            { col: vx - 1, row: vy - 1 },
+            { col: vx, row: vy - 1 },
+            { col: vx - 1, row: vy },
+            { col: vx, row: vy },
+        ];
+    }
+
+    function getVertexTier(vx, vy) {
+        const tiles = getVertexTiles(vx, vy);
+        if (tiles.some(({ col, row }) => !isTileInBounds(col, row, MAX_PERIMETER_TIER))) {
+            return null;
+        }
+        const tiers = tiles.map(({ col, row }) => getTileUnlockTier(col, row));
+        return tiers.every((tier) => tier === tiers[0]) ? tiers[0] : null;
+    }
+
+    function isVertexCraterClear(vx, vy, craters) {
+        return getVertexTiles(vx, vy).every(
+            ({ col, row }) =>
+                isTileInBounds(col, row, MAX_PERIMETER_TIER) &&
+                !isTileBlockedByCrater(col, row, craters)
+        );
+    }
+
+    function isVertexOutsideCore(vx, vy, builder = GameState.builder) {
+        return getVertexTiles(vx, vy).every(
+            ({ col, row }) =>
+                !isInCoreUmbilical(
+                    { col, row, w: 1, h: 1 },
+                    builder.landerCol,
+                    builder.landerRow,
+                    BUILD_CATALOG
+                )
+        );
+    }
+
+    function isVertexInsideCore(vx, vy, builder = GameState.builder) {
+        return getVertexTiles(vx, vy).every(
+            ({ col, row }) =>
+                isInCoreUmbilical(
+                    { col, row, w: 1, h: 1 },
+                    builder.landerCol,
+                    builder.landerRow,
+                    BUILD_CATALOG
+                )
+        );
+    }
+
+    function getAnomalyPoint(anomaly) {
+        return anomaly.type === 'wreckage'
+            ? { x: anomaly.col + 0.5, y: anomaly.row + 0.5 }
+            : { x: anomaly.vx, y: anomaly.vy };
+    }
+
+    function isTooClose(x, y, anomalies) {
+        return anomalies.some((anomaly) => {
+            const point = getAnomalyPoint(anomaly);
+            return Math.abs(point.x - x) <= 2 && Math.abs(point.y - y) <= 2;
+        });
     }
 
     function generateAnomalies(siteId) {
@@ -1338,57 +1502,140 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         let rewardCursor = 0;
         let nextAnomId = 1;
 
+        const makeDeposit = (type, vx, vy, tier, highYield, starterUmbilical = false) => ({
+            id: `anom-${nextAnomId++}`,
+            type,
+            vx,
+            vy,
+            tier,
+            highYield: Boolean(highYield),
+            starterUmbilical,
+            rimDeposit: isVertexInCraterRimAnnulus(vx, vy, craters, 0.5, 2.5),
+            discovered: false,
+            scanned: false,
+            rewardIndex: -1,
+            rewardText: '',
+        });
+
+        const landmarkFootprints = [
+            { col: b.landerCol, row: b.landerRow, w: 2, h: 2 },
+            { col: b.landerCol - 2, row: b.landerRow + 2, w: 1, h: 1 },
+            { col: b.landerCol + 2, row: b.landerRow - 2, w: 1, h: 1 },
+        ];
+
+        const getStarterCandidates = (minVertex, maxVertex) => {
+            const candidates = [];
+            for (let vy = minVertex; vy <= maxVertex; vy++) {
+                for (let vx = minVertex; vx <= maxVertex; vx++) {
+                    if (
+                        getVertexTier(vx, vy) !== 1 ||
+                        !isVertexCraterClear(vx, vy, craters) ||
+                        !isVertexInsideCore(vx, vy, b)
+                    ) continue;
+                    const tiles = getVertexTiles(vx, vy);
+                    if (
+                        tiles.some((tile) =>
+                            landmarkFootprints.some((landmark) => {
+                                const { w, h } = getFootprintSize(landmark, BUILD_CATALOG);
+                                return (
+                                    tile.col >= landmark.col &&
+                                    tile.col < landmark.col + w &&
+                                    tile.row >= landmark.row &&
+                                    tile.row < landmark.row + h
+                                );
+                            })
+                        )
+                    ) continue;
+                    candidates.push({ vx, vy });
+                }
+            }
+            return candidates;
+        };
+
+        const chooseStarterPair = (candidates) => {
+            const pairs = [];
+            for (let i = 0; i < candidates.length; i++) {
+                for (let j = i + 1; j < candidates.length; j++) {
+                    const a = candidates[i];
+                    const bCandidate = candidates[j];
+                    if (
+                        Math.abs(a.vx - bCandidate.vx) >= 2 ||
+                        Math.abs(a.vy - bCandidate.vy) >= 2
+                    ) {
+                        pairs.push([a, bCandidate]);
+                    }
+                }
+            }
+            return pairs.length ? pairs[Math.floor(rand() * pairs.length)] : null;
+        };
+
+        let starterPair = chooseStarterPair(getStarterCandidates(28, 34));
+        if (!starterPair) starterPair = chooseStarterPair(getStarterCandidates(27, 35));
+        if (starterPair) {
+            placed.push(makeDeposit('vein', starterPair[0].vx, starterPair[0].vy, 1, false, true));
+            placed.push(makeDeposit('ice', starterPair[1].vx, starterPair[1].vy, 1, false, true));
+        }
+
         function tryPlaceInTier(type, count, quota) {
             let attempts = 0;
             let done = 0;
             while (done < count && attempts < count * 180) {
                 attempts++;
+                const isWreckage = type === 'wreckage';
                 const c = 1 + Math.floor(rand() * (b.cols - 2));
                 const r = 1 + Math.floor(rand() * (b.rows - 2));
-                if (getTileUnlockTier(c, r) !== quota.tier) continue;
-
-                // Keep outside the starter exclusion zone around the full Hub footprint.
-                const cheb = getLanderFootprintDistance(c, r);
-                if (cheb < 4) continue;
-
-                // Never spawn inside a crater mask
-                if (isTileBlockedByCrater(c, r, craters)) continue;
-
-                // Bias Ice & Wreckage into the crater rim annulus (radius + rimBuffer + 0.5..2.5)
-                const wantsRim =
-                    (type === 'ice' || type === 'wreckage') &&
-                    attempts < count * 120 &&
-                    rand() < quota.rimBias;
-                if (wantsRim && !isTileInCraterRimAnnulus(c, r, craters, 0.5, 2.5)) {
-                    continue;
+                const vx = isWreckage ? null : c + 1;
+                const vy = isWreckage ? null : r + 1;
+                const candidateTiles = isWreckage ? [{ col: c, row: r }] : getVertexTiles(vx, vy);
+                if (isWreckage) {
+                    if (getTileUnlockTier(c, r) !== quota.tier) continue;
+                    if (isTileBlockedByCrater(c, r, craters)) continue;
+                } else {
+                    if (
+                        getVertexTier(vx, vy) !== quota.tier ||
+                        !isVertexCraterClear(vx, vy, craters)
+                    ) continue;
+                    if (candidateTiles.some(({ col, row }) => getLanderFootprintDistance(col, row) < 4)) continue;
+                    if (quota.highYield && !isVertexOutsideCore(vx, vy)) continue;
                 }
 
-                // Keep spacing natural between anomalies
-                const tooClose = placed.some(
-                    (p) => Math.abs(p.col - c) <= 2 && Math.abs(p.row - r) <= 2
-                );
-                if (tooClose) continue;
+                const candidateX = isWreckage ? c + 0.5 : vx;
+                const candidateY = isWreckage ? r + 0.5 : vy;
+                const wantsRim =
+                    (type === 'ice' || isWreckage) &&
+                    attempts < count * 120 &&
+                    rand() < quota.rimBias;
+                const inRim = isWreckage
+                    ? isTileInCraterRimAnnulus(c, r, craters, 0.5, 2.5)
+                    : isVertexInCraterRimAnnulus(vx, vy, craters, 0.5, 2.5);
+                if (wantsRim && !inRim) continue;
+                if (isTooClose(candidateX, candidateY, placed)) continue;
 
-                placed.push({
-                    id: `anom-${nextAnomId++}`,
-                    type,
-                    col: c,
-                    row: r,
-                    tier: quota.tier,
-                    highYield: quota.highYield,
-                    rimDeposit: isTileInCraterRimAnnulus(c, r, craters, 0.5, 2.5),
-                    discovered: false,
-                    scanned: false,
-                    rewardIndex: type === 'wreckage' ? rewardCursor++ % WRECKAGE_REWARDS.length : -1,
-                    rewardText: '',
-                });
+                if (isWreckage) {
+                    placed.push({
+                        id: `anom-${nextAnomId++}`,
+                        type,
+                        col: c,
+                        row: r,
+                        tier: quota.tier,
+                        highYield: false,
+                        rimDeposit: inRim,
+                        discovered: false,
+                        scanned: false,
+                        rewardIndex: rewardCursor++ % WRECKAGE_REWARDS.length,
+                        rewardText: '',
+                    });
+                } else {
+                    placed.push(makeDeposit(type, vx, vy, quota.tier, quota.highYield));
+                }
                 done++;
             }
         }
 
         tierQuotas.forEach((q) => {
-            tryPlaceInTier('ice', q.ice, q);
-            tryPlaceInTier('vein', q.vein, q);
+            const starterCount = q.tier === 1 && starterPair ? 1 : 0;
+            tryPlaceInTier('ice', q.ice - starterCount, q);
+            tryPlaceInTier('vein', q.vein - starterCount, q);
             tryPlaceInTier('wreckage', q.wreckage, q);
         });
 
@@ -1415,23 +1662,46 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 attempts++;
                 const c = 1 + Math.floor(rand() * (b.cols - 2));
                 const r = 1 + Math.floor(rand() * (b.rows - 2));
-                if (!isOuterRing(c, r)) continue;
-                const tooClose = existing.some(
-                    (p) => Math.abs(p.col - c) <= 2 && Math.abs(p.row - r) <= 2
-                );
-                if (tooClose) continue;
-                existing.push({
-                    id: `anom-outer-${nextNum++}`,
-                    type,
-                    col: c,
-                    row: r,
-                    highYield: Boolean(highYield),
-                    discovered: false,
-                    scanned: false,
-                    rewardIndex:
-                        type === 'wreckage' ? rewardCursor++ % WRECKAGE_REWARDS.length : -1,
-                    rewardText: '',
-                });
+                if (type === 'wreckage') {
+                    if (!isOuterRing(c, r) || isTileBlockedByCrater(c, r, b.craters)) continue;
+                    if (isTooClose(c + 0.5, r + 0.5, existing)) continue;
+                    existing.push({
+                        id: `anom-outer-${nextNum++}`,
+                        type,
+                        col: c,
+                        row: r,
+                        highYield: false,
+                        discovered: false,
+                        scanned: false,
+                        rewardIndex: rewardCursor++ % WRECKAGE_REWARDS.length,
+                        rewardText: '',
+                    });
+                } else {
+                    const vx = c + 1;
+                    const vy = r + 1;
+                    const tiles = getVertexTiles(vx, vy);
+                    if (
+                        !tiles.every(({ col, row }) => isOuterRing(col, row)) ||
+                        getVertexTier(vx, vy) === null ||
+                        !isVertexCraterClear(vx, vy, b.craters) ||
+                        !isVertexOutsideCore(vx, vy) ||
+                        isTooClose(vx, vy, existing)
+                    ) continue;
+                    existing.push({
+                        id: `anom-outer-${nextNum++}`,
+                        type,
+                        vx,
+                        vy,
+                        tier: getVertexTier(vx, vy),
+                        highYield: Boolean(highYield),
+                        starterUmbilical: false,
+                        rimDeposit: isVertexInCraterRimAnnulus(vx, vy, b.craters, 0.5, 2.5),
+                        discovered: false,
+                        scanned: false,
+                        rewardIndex: -1,
+                        rewardText: '',
+                    });
+                }
                 done++;
             }
         }
@@ -1514,6 +1784,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             if (getSupplyPodAt(col, row)) return false;
             const anom = getAnomalyAt(col, row);
             if (anom && anom.type === 'wreckage' && !anom.scanned) return false;
+            if (
+                getAnomaliesAtTile(col, row, b.anomalies)
+                    .some((candidate) => candidate.starterUmbilical)
+            ) return false;
             return true;
         };
 
@@ -2428,6 +2702,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             if (nightMode && s.type === 'sinterer') return;
 
             const wm = getWearMult(s);
+            const { w: fw, h: fh } = getFootprintSize(s, BUILD_CATALOG);
             const remoteHaul = needsPhysicalHaulage(s);
             if (remoteHaul) {
                 ensureStructHopper(s);
@@ -2451,7 +2726,6 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             } else if (s.type === 'ag_hangar') {
                 if (!s.surgeDamaged && (!s.hopperFull || remoteHaul)) {
                     if (!s.hopperFull) agHangarLoadCount++;
-                    const { w: fw, h: fh } = getFootprintSize(s, BUILD_CATALOG);
                     const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice', fw, fh);
                     const o2Add = iceAnom ? (iceAnom.highYield ? 1.8 : 1.2) * wm : 0;
                     const foodAdd = iceAnom ? (iceAnom.highYield ? 2.4 : 1.5) * wm : 0;
@@ -2485,9 +2759,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             } else if (s.type === 'sinterer') {
                 if (!s.surgeDamaged && (!s.hopperFull || remoteHaul)) {
                     if (!s.hopperFull) sintererLoadCount++;
-                    const veinAnom = getRevealedAnomalyNear(s.col, s.row, 'vein');
+                    const veinAnom = getRevealedAnomalyNear(s.col, s.row, 'vein', fw, fh);
                     const veinMult = veinAnom ? (veinAnom.highYield ? 2.5 : 2.0) : 1.0;
-                    const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice');
+                    const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice', fw, fh);
                     const iceAdd = iceAnom ? (iceAnom.highYield ? 2.8 : 1.8) * wm : 0;
                     if (remoteHaul) {
                         s.remoteRates = {
@@ -2504,7 +2778,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             } else if (s.type === 'scrubber') {
                 if (!s.surgeDamaged && (!s.hopperFull || remoteHaul)) {
                     if (!s.hopperFull) scrubberLoadCount++;
-                    const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice');
+                    const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice', fw, fh);
                     const o2Add = iceAnom ? (iceAnom.highYield ? 2.2 : 1.5) * wm : 0;
                     const iceAdd = iceAnom ? (iceAnom.highYield ? 3.8 : 2.4) * wm : 0;
                     if (remoteHaul) {
@@ -2523,7 +2797,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             } else if (s.type === 'hydroponics') {
                 if (!s.surgeDamaged && (!s.hopperFull || remoteHaul)) {
                     if (!s.hopperFull) hydroLoadCount++;
-                    const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice');
+                    const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice', fw, fh);
                     const o2Add = iceAnom ? (iceAnom.highYield ? 0.9 : 0.6) * wm : 0;
                     const foodAdd = iceAnom ? (iceAnom.highYield ? 0.8 : 0.5) * wm : 0;
                     const iceAdd = iceAnom ? (iceAnom.highYield ? 2.4 : 1.5) * wm : 0;
@@ -4629,7 +4903,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         if (sweep.discoveredAnomalies.length > 0) {
             AudioFX.playObjectRestored();
             const labels = sweep.discoveredAnomalies.map((a) => {
-                const c = coordCode(a.col, a.row);
+                const c = a.type === 'wreckage'
+                    ? coordCode(a.col, a.row)
+                    : coordCode(a.vx, a.vy);
                 if (a.type === 'ice') return `Ice Pocket [${c}]`;
                 if (a.type === 'vein') return `Rich Regolith Vein [${c}]`;
                 return `Precursor Wreckage [${c}]`;
@@ -5181,17 +5457,17 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
             // Two-Step "Survey & Site Prep" prerequisite for Landing Pad
             if (spec.id === 'landing_pad') {
-                if (anom) {
+                if (getAnomaliesOnFootprint(tile.col, tile.row, fw, fh).length > 0) {
                     AudioFX.playAlert();
                     GameState.showToast(
                         'REQUIRES SURVEYED FLAT TERRAIN — SCAN SECTOR FIRST',
-                        `Sector [${code}] has a terrain anomaly. Select clear, surveyed flat regolith.`,
+                        `The 2×2 footprint at [${code}] overlaps a terrain anomaly. Select clear, surveyed flat regolith.`,
                         'amber',
                         4.6
                     );
                     return;
                 }
-                const activePrep = getSitePrepJobAt(tile.col, tile.row);
+                const activePrep = getSitePrepJobAt(tile.col, tile.row, fw, fh);
                 if (activePrep) {
                     AudioFX.playStepTap();
                     GameState.showToast(
@@ -5202,11 +5478,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     );
                     return;
                 }
-                if (!isTilePrepped(tile.col, tile.row)) {
+                if (!isFootprintPrepped(tile.col, tile.row, fw, fh)) {
                     AudioFX.playAlert();
                     GameState.showToast(
                         'SITE NOT PREPPED — TAP TILE TO GRADE & SINTER FIRST',
-                        `Exit Build mode, tap flat sector [${code}], and run PREP SITE (12t Regolith) before placing the Landing Pad.`,
+                        `Exit Build mode, tap clear 2×2 sector [${code}], and run PREP SITE (12t total) before placing the Landing Pad.`,
                         'amber',
                         5.0
                     );
@@ -5303,13 +5579,14 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 bonusNote =
                     ' Guidance beacon active — ALL Standard Drop supply pods will now auto-target this pad with 0 kg penalty!';
             } else if (spec.id === 'maintenance_bay') {
-                const bayPos = tileCenter(tile.col, tile.row);
+                const bayTile = getStructureCenterTile(newStruct);
+                const bayPos = tileCenter(bayTile.col, bayTile.row);
                 b.repairBot = {
                     active: true,
                     x: bayPos.x,
                     y: bayPos.y,
-                    col: tile.col,
-                    row: tile.row,
+                    col: bayTile.col,
+                    row: bayTile.row,
                     facing: 0,
                     targetCol: null,
                     targetRow: null,
@@ -5327,19 +5604,22 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 b.selectedStructureId = newStruct.id;
                 bonusNote =
                     ' Pave a continuous Sintered Road (Crawlerway) from the Lander Hub to this pad, then tap it to assemble & fuel MTV-01!';
-            } else if (spec.id === 'sinterer' && hasRevealedAnomalyNear(tile.col, tile.row, 'vein')) {
-                const vAnom = getRevealedAnomalyNear(tile.col, tile.row, 'vein');
+            } else if (
+                spec.id === 'sinterer' &&
+                hasRevealedAnomalyNear(tile.col, tile.row, 'vein', fw, fh)
+            ) {
+                const vAnom = getRevealedAnomalyNear(tile.col, tile.row, 'vein', fw, fh);
                 bonusNote = vAnom && vAnom.highYield
                     ? ' HIGH-YIELD VEIN SYNERGY: 2.5× output (+8.0 t/h)!'
                     : ' RICH VEIN SYNERGY: 2× output (+6.4 t/h)!';
             } else if (
                 spec.id === 'scrubber' &&
-                hasRevealedAnomalyNear(tile.col, tile.row, 'ice')
+                hasRevealedAnomalyNear(tile.col, tile.row, 'ice', fw, fh)
             ) {
                 bonusNote = ' ICE POCKET SYNERGY: O2 boost + active Ice Reserve extraction!';
             } else if (
                 spec.id === 'hydroponics' &&
-                hasRevealedAnomalyNear(tile.col, tile.row, 'ice')
+                hasRevealedAnomalyNear(tile.col, tile.row, 'ice', fw, fh)
             ) {
                 bonusNote = ' ICE POCKET SYNERGY: Food/O2 boost + Ice Reserve extraction!';
             }
@@ -5428,6 +5708,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         // Inspecting a revealed anomaly tile
         if (anom && anom.discovered) {
+            const anomalyCode = anom.type === 'wreckage'
+                ? coordCode(anom.col, anom.row)
+                : coordCode(anom.vx, anom.vy);
             if (b.selectedStructureId || b.selectedTile) {
                 b.selectedStructureId = null;
                 b.selectedTile = null;
@@ -5436,20 +5719,20 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             if (anom.type === 'ice') {
                 AudioFX.playStepTap();
                 GameState.showToast(
-                    `${anom.highYield ? 'HIGH-YIELD ' : ''}SUBSURFACE ICE POCKET · [${code}]`,
+                    `${anom.highYield ? 'HIGH-YIELD ' : ''}SUBSURFACE ICE POCKET · [${anomalyCode}]`,
                     anom.highYield
                         ? 'Deep outer-ring glacial lens! Adjacent O2 Scrubbers, Hydroponics, or Sinterers harvest bonus O2/Food and rapid Ice Reserves.'
-                        : 'Shallow water-ice lens detected. Build an O2 Scrubber, Hydroponic Dome, or Sinterer adjacent to boost life support & harvest Ice Reserves.',
+                        : 'Shallow water-ice lens detected. Center a 2×2 O2 Scrubber, Hydroponic Dome, or Sinterer on this crosshair to boost life support & harvest Ice Reserves.',
                     'cyan',
                     5.2
                 );
             } else if (anom.type === 'vein') {
                 AudioFX.playStepTap();
                 GameState.showToast(
-                    `${anom.highYield ? 'HIGH-YIELD ' : ''}RICH REGOLITH VEIN · [${code}]`,
+                    `${anom.highYield ? 'HIGH-YIELD ' : ''}RICH REGOLITH VEIN · [${anomalyCode}]`,
                     anom.highYield
                         ? 'Outer-ring ultra-dense ilmenite seam! Adjacent Regolith Sinterers produce 2.5× output (+8.0 t/h).'
-                        : 'High-ilmenite sintered ore seam. Build a Regolith Sinterer on or adjacent to this tile to DOUBLE output (+6.4 t/h).',
+                        : 'High-ilmenite sintered ore seam. Center a 2×2 Regolith Sinterer on this crosshair to DOUBLE output (+6.4 t/h).',
                     'amber',
                     5.2
                 );
@@ -5735,7 +6018,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 if (trail.newlyRevealed > 0 || trail.discoveredAnomalies.length > 0) {
                     if (trail.discoveredAnomalies.length > 0) {
                         const labels = trail.discoveredAnomalies.map((a) => {
-                            const c = coordCode(a.col, a.row);
+                            const c = a.type === 'wreckage'
+                                ? coordCode(a.col, a.row)
+                                : coordCode(a.vx, a.vy);
                             if (a.type === 'ice') return `Ice Pocket [${c}]`;
                             if (a.type === 'vein') return `Rich Regolith Vein [${c}]`;
                             return `Precursor Wreckage [${c}]`;
@@ -6156,6 +6441,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         // Autonomous Repair Bot (REP-01 — deployed by Tier 4 Maintenance Bay)
         const maintBay = b.structures.find((s) => s.type === 'maintenance_bay');
+        const maintBayDock = maintBay ? getStructureCenterTile(maintBay) : null;
         if (!b.repairBot) {
             b.repairBot = {
                 active: false,
@@ -6187,12 +6473,12 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             }
         } else {
             if (!rb.active || (rb.x === 0 && rb.y === 0)) {
-                const bayPos = tileCenter(maintBay.col, maintBay.row);
+                const bayPos = tileCenter(maintBayDock.col, maintBayDock.row);
                 rb.active = true;
                 rb.x = bayPos.x;
                 rb.y = bayPos.y;
-                rb.col = maintBay.col;
-                rb.row = maintBay.row;
+                rb.col = maintBayDock.col;
+                rb.row = maintBayDock.row;
                 rb.state = b.solarFlare && b.solarFlare.safeModeEnabled ? 'SHELTERED' : 'STANDBY';
             }
             const bayOperational =
@@ -6245,8 +6531,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 if (safeModePaused || !bayOperational) {
                     rb.state = 'RETURNING';
                     rb.targetStructId = null;
-                    rb.targetCol = maintBay.col;
-                    rb.targetRow = maintBay.row;
+                    rb.targetCol = maintBayDock.col;
+                    rb.targetRow = maintBayDock.row;
                     GameState.emit('BUILDER_UPDATED');
                 } else {
                     const target = b.structures.find((s) => s.id === rb.targetStructId);
@@ -6265,8 +6551,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         } else {
                             rb.state = 'RETURNING';
                             rb.targetStructId = null;
-                            rb.targetCol = maintBay.col;
-                            rb.targetRow = maintBay.row;
+                            rb.targetCol = maintBayDock.col;
+                            rb.targetRow = maintBayDock.row;
                         }
                         GameState.emit('BUILDER_UPDATED');
                     } else {
@@ -6286,8 +6572,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 if (!target || !bayOperational) {
                     rb.state = 'RETURNING';
                     rb.targetStructId = null;
-                    rb.targetCol = maintBay.col;
-                    rb.targetRow = maintBay.row;
+                    rb.targetCol = maintBayDock.col;
+                    rb.targetRow = maintBayDock.row;
                     rb.repairProgress = 0;
                     GameState.emit('BUILDER_UPDATED');
                 } else {
@@ -6330,20 +6616,22 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         } else {
                             rb.state = 'RETURNING';
                             rb.targetStructId = null;
-                            rb.targetCol = maintBay.col;
-                            rb.targetRow = maintBay.row;
+                            rb.targetCol = maintBayDock.col;
+                            rb.targetRow = maintBayDock.row;
                         }
                         GameState.emit('BUILDER_UPDATED');
                     }
                 }
             } else if (rb.state === 'RETURNING') {
-                const arrived = stepRoverToward(rb, maintBay.col, maintBay.row, 96, roverDt);
+                const arrived = stepRoverToward(
+                    rb, maintBayDock.col, maintBayDock.row, 96, roverDt
+                );
                 if (arrived) {
-                    const bayPos = tileCenter(maintBay.col, maintBay.row);
+                    const bayPos = tileCenter(maintBayDock.col, maintBayDock.row);
                     rb.x = bayPos.x;
                     rb.y = bayPos.y;
-                    rb.col = maintBay.col;
-                    rb.row = maintBay.row;
+                    rb.col = maintBayDock.col;
+                    rb.row = maintBayDock.row;
                     rb.targetStructId = null;
                     rb.targetCol = null;
                     rb.targetRow = null;
@@ -6406,15 +6694,17 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     (job.progress || 0) + simScaledDt / Math.max(0.5, job.duration || 4.0)
                 );
                 if (job.progress >= 1) {
-                    setTilePrepped(job.col, job.row, true);
+                    setFootprintPrepped(job.col, job.row, job.w || 2, job.h || 2, true);
                     b.sitePrepJobs.splice(i, 1);
                     anyPrepped = true;
-                    const pos = tileCenter(job.col, job.row);
+                    const pos = getFootprintCenterPx(
+                        job.col, job.row, job.w || 2, job.h || 2, TILE_SIZE
+                    );
                     b.ripples.push({ x: pos.x, y: pos.y, age: 0, maxAge: 1.1, color: '#38bdf8' });
                     AudioFX.playObjectRestored();
                     GameState.showToast(
                         `SITE PREPPED · SINTERED APRON READY [${coordCode(job.col, job.row)}]`,
-                        'Compacted sintered landing apron complete. You can now construct the Landing Pad on this tile.',
+                        'Compacted 2×2 sintered apron complete. You can now construct the Landing Pad here.',
                         'emerald',
                         5.0
                     );
@@ -7281,13 +7571,15 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     function drawAnomaly(ctx, anom, timeSec) {
         if (!anom.discovered) return;
-        const pos = tileCenter(anom.col, anom.row);
+        const pos = anom.type === 'wreckage'
+            ? tileCenter(anom.col, anom.row)
+            : { x: anom.vx * TILE_SIZE, y: anom.vy * TILE_SIZE };
         const r = TILE_SIZE * 0.42;
         ctx.save();
         ctx.translate(pos.x, pos.y);
 
         if (anom.type === 'ice') {
-            const pulse = 0.55 + 0.35 * Math.sin(timeSec * 2.6 + anom.col);
+            const pulse = 0.55 + 0.35 * Math.sin(timeSec * 2.6 + anom.vx);
             const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 1.15);
             grad.addColorStop(0, `rgba(56, 189, 248, ${0.42 * pulse})`);
             grad.addColorStop(0.65, `rgba(34, 211, 238, ${0.2 * pulse})`);
@@ -7321,13 +7613,22 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             ctx.lineTo(-r * 0.08, r * 0.36);
             ctx.stroke();
 
+            ctx.strokeStyle = 'rgba(224, 242, 254, 0.92)';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(-r * 0.9, 0); ctx.lineTo(-r * 0.38, 0);
+            ctx.moveTo(r * 0.38, 0); ctx.lineTo(r * 0.9, 0);
+            ctx.moveTo(0, -r * 0.9); ctx.lineTo(0, -r * 0.38);
+            ctx.moveTo(0, r * 0.38); ctx.lineTo(0, r * 0.9);
+            ctx.stroke();
+
             ctx.font = '600 7.5px "IBM Plex Mono", monospace';
             ctx.fillStyle = anom.highYield ? '#bae6fd' : 'rgba(125, 211, 252, 0.92)';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'top';
             ctx.fillText(anom.highYield ? 'RICH ICE ×1.5' : 'ICE POCKET', 0, r * 0.62);
         } else if (anom.type === 'vein') {
-            const pulse = 0.6 + 0.32 * Math.sin(timeSec * 2.2 + anom.row);
+            const pulse = 0.6 + 0.32 * Math.sin(timeSec * 2.2 + anom.vy);
             const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 1.12);
             grad.addColorStop(0, `rgba(245, 158, 11, ${0.42 * pulse})`);
             grad.addColorStop(0.65, `rgba(217, 119, 6, ${0.2 * pulse})`);
@@ -7353,6 +7654,15 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             ctx.moveTo(-r * 0.45, -r * 0.26);
             ctx.lineTo(r * 0.05, -r * 0.42);
             ctx.lineTo(r * 0.46, r * 0.22);
+            ctx.stroke();
+
+            ctx.strokeStyle = 'rgba(253, 224, 71, 0.95)';
+            ctx.lineWidth = 1.4;
+            ctx.beginPath();
+            ctx.moveTo(-r * 0.9, 0); ctx.lineTo(-r * 0.38, 0);
+            ctx.moveTo(r * 0.38, 0); ctx.lineTo(r * 0.9, 0);
+            ctx.moveTo(0, -r * 0.9); ctx.lineTo(0, -r * 0.38);
+            ctx.moveTo(0, r * 0.38); ctx.lineTo(0, r * 0.9);
             ctx.stroke();
 
             ctx.font = '600 7.5px "IBM Plex Mono", monospace';
@@ -8178,39 +8488,49 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         // 2. Active 4-second grading & sintering progress indicators
         if (Array.isArray(b.sitePrepJobs)) {
             b.sitePrepJobs.forEach((job) => {
-                if (job.col < minC || job.col > maxC || job.row < minR || job.row > maxR) return;
+                const jobW = job.w || 2;
+                const jobH = job.h || 2;
+                if (
+                    job.col + jobW - 1 < minC ||
+                    job.col > maxC ||
+                    job.row + jobH - 1 < minR ||
+                    job.row > maxR
+                ) return;
                 const tx = job.col * TILE_SIZE;
                 const ty = job.row * TILE_SIZE;
-                const cx = tx + TILE_SIZE * 0.5;
+                const jobPxW = jobW * TILE_SIZE;
+                const jobPxH = jobH * TILE_SIZE;
+                const cx = tx + jobPxW * 0.5;
+                const cy = ty + jobPxH * 0.5;
                 const prog = Math.max(0, Math.min(1, job.progress || 0));
 
                 ctx.fillStyle = 'rgba(38, 35, 31, 0.76)';
-                ctx.fillRect(tx + 4, ty + 4, TILE_SIZE - 8, TILE_SIZE - 8);
+                ctx.fillRect(tx + 4, ty + 4, jobPxW - 8, jobPxH - 8);
                 ctx.strokeStyle = 'rgba(245, 158, 11, 0.88)';
                 ctx.lineWidth = 1.6;
                 ctx.setLineDash([4, 3]);
-                ctx.strokeRect(tx + 4, ty + 4, TILE_SIZE - 8, TILE_SIZE - 8);
+                ctx.strokeRect(tx + 4, ty + 4, jobPxW - 8, jobPxH - 8);
                 ctx.setLineDash([]);
 
-                const scanY = ty + 6 + ((timeSec * 38) % (TILE_SIZE - 12));
+                const scanY = ty + 6 + ((timeSec * 38) % (jobPxH - 12));
                 ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
                 ctx.lineWidth = 1.5;
                 ctx.beginPath();
                 ctx.moveTo(tx + 6, scanY);
-                ctx.lineTo(tx + TILE_SIZE - 6, scanY);
+                ctx.lineTo(tx + jobPxW - 6, scanY);
                 ctx.stroke();
 
-                const bw = TILE_SIZE - 14;
+                const bw = Math.min(jobPxW - 14, jobPxH - 14);
                 ctx.fillStyle = 'rgba(8, 8, 9, 0.92)';
-                ctx.fillRect(cx - bw * 0.5, ty + TILE_SIZE - 15, bw, 6);
+                ctx.fillRect(cx - bw * 0.5, ty + jobPxH - 15, bw, 6);
                 ctx.fillStyle = '#f59e0b';
-                ctx.fillRect(cx - bw * 0.5 + 1, ty + TILE_SIZE - 14, (bw - 2) * prog, 4);
+                ctx.fillRect(cx - bw * 0.5 + 1, ty + jobPxH - 14, (bw - 2) * prog, 4);
 
                 ctx.font = '700 7.5px "IBM Plex Mono", monospace';
                 ctx.fillStyle = '#fde68a';
                 ctx.textAlign = 'center';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(`PREP ${Math.round(prog * 100)}%`, cx, ty + TILE_SIZE * 0.42);
+                ctx.fillText(`PREP ${Math.round(prog * 100)}%`, cx, cy);
             });
         }
 
@@ -9909,6 +10229,20 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         else if (type === 'rover_garage') drawRoverGarage(ctx, cx, cy, sz, timeSec, ghost);
     }
 
+    const NATIVE_TWO_TILE_ART = new Set(['silo', 'water_tank', 'o2_tank', 'rover_garage']);
+
+    function drawStructureForFootprint(ctx, type, cx, cy, w, h, timeSec, ghost) {
+        // These renderers already draw their artwork in multi-tile native units.
+        const nativeW = type === 'ag_hangar' ? 3 :
+            NATIVE_TWO_TILE_ART.has(type) ? 2 : 1;
+        const nativeH = nativeW > 1 ? 2 : 1;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(w / nativeW, h / nativeH);
+        drawStructureByType(ctx, type, 0, 0, TILE_SIZE, timeSec, ghost);
+        ctx.restore();
+    }
+
     function drawFogOfWar(ctx, minC, maxC, minR, maxR, timeSec) {
         const b = GameState.builder;
         if (!b.revealed) return;
@@ -10148,7 +10482,9 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         // 3. Revealed resource anomalies (Ice Pockets, Rich Regolith Veins, Precursor Wreckage)
         b.anomalies.forEach((anom) => {
             if (!anom.discovered) return;
-            if (anom.col < minC || anom.col > maxC || anom.row < minR || anom.row > maxR) return;
+            const x = anom.type === 'wreckage' ? anom.col + 0.5 : anom.vx;
+            const y = anom.type === 'wreckage' ? anom.row + 0.5 : anom.vy;
+            if (x < minC || x > maxC + 1 || y < minR || y > maxR + 1) return;
             drawAnomaly(ctx, anom, timeSec);
         });
 
@@ -10194,8 +10530,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             }
             ctx.save();
             if (s.surgeDamaged || s.understaffed || s.lowVoltage) ctx.globalAlpha = 0.62;
-            const drawSize = s.type === 'lander' ? Math.max(fw, fh) * TILE_SIZE : TILE_SIZE;
-            drawStructureByType(ctx, s.type, pos.x, pos.y, drawSize, timeSec, false);
+            drawStructureForFootprint(ctx, s.type, pos.x, pos.y, fw, fh, timeSec, false);
             ctx.restore();
 
             if (wearable && cond < 85) {
@@ -10337,13 +10672,13 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 ctx.fillText(lbl, pos.x, pos.y + TILE_SIZE * 0.42);
             } else if (
                 s.type === 'sinterer' &&
-                hasRevealedAnomalyNear(s.col, s.row, 'vein')
+                hasRevealedAnomalyNear(s.col, s.row, 'vein', fw, fh)
             ) {
                 ctx.fillStyle = '#fbbf24';
                 ctx.fillText('2× VEIN', pos.x, pos.y + TILE_SIZE * 0.39);
             } else if (
-                (s.type === 'scrubber' || s.type === 'hydroponics') &&
-                hasRevealedAnomalyNear(s.col, s.row, 'ice')
+                (s.type === 'scrubber' || s.type === 'hydroponics' || s.type === 'ag_hangar') &&
+                hasRevealedAnomalyNear(s.col, s.row, 'ice', fw, fh)
             ) {
                 ctx.fillStyle = '#38bdf8';
                 ctx.fillText('+ICE', pos.x, pos.y + TILE_SIZE * 0.39);
@@ -10491,9 +10826,13 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     const fpCheck = spec.isRoad
                         ? { ok: true, reason: '' }
                         : checkFootprintClear(col, row, fw, fh, b, BUILD_CATALOG);
-                    const padTerrainBlocked = isPad && (craterBlocked || Boolean(anom));
-                    const padPrepped = isPad ? isTilePrepped(col, row) : true;
-                    const padPrepping = isPad ? Boolean(getSitePrepJobAt(col, row)) : false;
+                    const padTerrainBlocked = isPad && (
+                        craterBlocked || getAnomaliesOnFootprint(col, row, fw, fh).length > 0
+                    );
+                    const padPrepped = isPad ? isFootprintPrepped(col, row, fw, fh) : true;
+                    const padPrepping = isPad
+                        ? Boolean(getSitePrepJobAt(col, row, fw, fh))
+                        : false;
                     const valid = spec.isRoad
                         ? revealed &&
                         fpInBounds &&
@@ -10527,9 +10866,35 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         ctx.fillStyle = '#44403c';
                         ctx.fillRect(tx + 11, ty + 11, TILE_SIZE - 22, TILE_SIZE - 22);
                     } else {
-                        drawStructureByType(ctx, b.selectedTool, ghostCenter.x, ghostCenter.y, TILE_SIZE, timeSec, true);
+                        drawStructureForFootprint(
+                            ctx, b.selectedTool, ghostCenter.x, ghostCenter.y, fw, fh, timeSec, true
+                        );
                     }
                     ctx.restore();
+
+                    const synergyType = b.selectedTool === 'sinterer'
+                        ? 'vein'
+                        : ['scrubber', 'hydroponics', 'ag_hangar'].includes(b.selectedTool)
+                            ? 'ice'
+                            : null;
+                    const matchedDeposit = synergyType
+                        ? getRevealedAnomalyNear(col, row, synergyType, fw, fh)
+                        : null;
+                    if (matchedDeposit) {
+                        const vx = matchedDeposit.vx * TILE_SIZE;
+                        const vy = matchedDeposit.vy * TILE_SIZE;
+                        ctx.save();
+                        ctx.strokeStyle = synergyType === 'vein' ? '#fbbf24' : '#38bdf8';
+                        ctx.lineWidth = 2.4;
+                        ctx.beginPath();
+                        ctx.arc(vx, vy, TILE_SIZE * 0.3, 0, Math.PI * 2);
+                        ctx.moveTo(vx - 11, vy); ctx.lineTo(vx - 4, vy);
+                        ctx.moveTo(vx + 4, vy); ctx.lineTo(vx + 11, vy);
+                        ctx.moveTo(vx, vy - 11); ctx.lineTo(vx, vy - 4);
+                        ctx.moveTo(vx, vy + 4); ctx.lineTo(vx, vy + 11);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
 
                     let hoverTag = '';
                     let hoverCol = '#34d399';
@@ -10565,19 +10930,20 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         } else if (valid) {
                             if (
                                 b.selectedTool === 'sinterer' &&
-                                hasRevealedAnomalyNear(col, row, 'vein')
+                                hasRevealedAnomalyNear(col, row, 'vein', fw, fh)
                             ) {
                                 hoverTag = '2× RICH VEIN BOOST';
                                 hoverCol = '#fbbf24';
                             } else if (
                                 b.selectedTool === 'scrubber' &&
-                                hasRevealedAnomalyNear(col, row, 'ice')
+                                hasRevealedAnomalyNear(col, row, 'ice', fw, fh)
                             ) {
                                 hoverTag = '+1.5 O2/h ICE BOOST';
                                 hoverCol = '#38bdf8';
                             } else if (
-                                b.selectedTool === 'hydroponics' &&
-                                hasRevealedAnomalyNear(col, row, 'ice')
+                                (b.selectedTool === 'hydroponics' ||
+                                    b.selectedTool === 'ag_hangar') &&
+                                hasRevealedAnomalyNear(col, row, 'ice', fw, fh)
                             ) {
                                 hoverTag = '+ICE O2 & FOOD BOOST';
                                 hoverCol = '#38bdf8';
@@ -10588,7 +10954,27 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         ctx.fillStyle = hoverCol;
                         ctx.textAlign = 'center';
                         ctx.textBaseline = 'bottom';
-                        ctx.fillText(hoverTag, ghostCenter.x, ty - 3);
+                        ctx.fillText(hoverTag, ghostCenter.x, ty - 14);
+                    }
+                    const isProducer = Boolean(synergyType || b.selectedTool === 'sinterer');
+                    if (isProducer) {
+                        const directPiped = isInCoreUmbilical(
+                            { type: b.selectedTool, col, row, w: fw, h: fh },
+                            b.landerCol,
+                            b.landerRow,
+                            BUILD_CATALOG
+                        );
+                        ctx.font = '700 9px "IBM Plex Mono", monospace';
+                        ctx.fillStyle = directPiped ? '#67e8f9' : '#fbbf24';
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'bottom';
+                        ctx.fillText(
+                            directPiped
+                                ? 'DIRECT-PIPED · CORE UMBILICAL'
+                                : 'ROVER-HAULED · ROAD + CARGO ROVER REQUIRED',
+                            ghostCenter.x,
+                            ty - 3
+                        );
                     }
                 } else {
                     ctx.strokeStyle = existing

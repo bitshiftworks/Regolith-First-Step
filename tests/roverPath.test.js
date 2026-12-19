@@ -42,6 +42,24 @@ test('off-road travel detours around a water tank and crater', () => {
     assert.deepEqual(path.at(-1), { col: 32, row: 25 });
 });
 
+test('rover routing avoids upgraded 2x2 facility footprints', () => {
+    const builder = {
+        activeTier: 1,
+        roads: [],
+        structures: [
+            { type: 'habitat', col: 27, row: 25, w: 2, h: 2 },
+            { type: 'sinterer', col: 30, row: 25, w: 2, h: 2 },
+        ],
+        craters: [],
+    };
+    const path = findRoverPath(25, 25, 34, 25, builder);
+    for (const { col, row } of path) {
+        assert.ok(!(col >= 27 && col <= 28 && row >= 25 && row <= 26));
+        assert.ok(!(col >= 30 && col <= 31 && row >= 25 && row <= 26));
+    }
+    assert.deepEqual(path.at(-1), { col: 34, row: 25 });
+});
+
 test('rovers can exit a 2x2 Lander but cannot path into its footprint', () => {
     const lander = { id: 'lm-lander', type: 'lander', col: 30, row: 30, w: 2, h: 2 };
     const builder = {

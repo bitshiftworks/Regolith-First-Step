@@ -140,8 +140,37 @@ export function checkFootprintClear(col, row, w, h, builder, catalog = {}) {
     return { ok: true, reason: '' };
 }
 
+export function getAnomaliesAtTile(col, row, anomalies = []) {
+    if (!Array.isArray(anomalies)) return [];
+    return anomalies.filter((anomaly) => {
+        if (!anomaly) return false;
+        if (anomaly.type === 'wreckage') {
+            return anomaly.col === col && anomaly.row === row;
+        }
+        return (
+            (anomaly.type === 'ice' || anomaly.type === 'vein') &&
+            col >= anomaly.vx - 1 &&
+            col <= anomaly.vx &&
+            row >= anomaly.vy - 1 &&
+            row <= anomaly.vy
+        );
+    });
+}
+
+export function discoverAnomaliesAtTile(col, row, anomalies = []) {
+    const discovered = [];
+    getAnomaliesAtTile(col, row, anomalies).forEach((anomaly) => {
+        if (!anomaly.discovered) {
+            anomaly.discovered = true;
+            discovered.push(anomaly);
+        }
+    });
+    return discovered;
+}
+
 /**
- * Returns a discovered anomaly of `type` within 1 tile of ANY edge of a multi-tile footprint.
+ * Returns a discovered vertex deposit only when its four incident tiles fit inside
+ * the structure footprint.
  */
 export function getAnomalyNearFootprint(col, row, w, h, anomalies = [], type) {
     if (!Array.isArray(anomalies)) return null;
@@ -149,12 +178,15 @@ export function getAnomalyNearFootprint(col, row, w, h, anomalies = [], type) {
     for (let i = 0; i < anomalies.length; i++) {
         const a = anomalies[i];
         if (!a || a.type !== type || !a.discovered) continue;
-        const nearX = a.col >= col - 1 && a.col <= col + w;
-        const nearY = a.row >= row - 1 && a.row <= row + h;
-        if (nearX && nearY) {
-            if (a.highYield) return a;
-            if (!regularMatch) regularMatch = a;
-        }
+        if (
+            (type !== 'ice' && type !== 'vein') ||
+            a.vx < col + 1 ||
+            a.vx > col + w - 1 ||
+            a.vy < row + 1 ||
+            a.vy > row + h - 1
+        ) continue;
+        if (a.highYield) return a;
+        if (!regularMatch) regularMatch = a;
     }
     return regularMatch;
 }

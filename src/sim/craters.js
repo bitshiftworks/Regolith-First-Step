@@ -312,3 +312,41 @@ export function isTileInCraterRimAnnulus(
     }
     return false;
 }
+
+/**
+ * True when a grid vertex is in the crater rim annulus and all four incident
+ * tiles are in-world and outside every ungraded crater mask.
+ */
+export function isVertexInCraterRimAnnulus(
+    vx,
+    vy,
+    craters,
+    minOffset = 0.5,
+    maxOffset = 2.5
+) {
+    if (!Array.isArray(craters)) return false;
+    const incidentTiles = [
+        [vx - 1, vy - 1],
+        [vx, vy - 1],
+        [vx - 1, vy],
+        [vx, vy],
+    ];
+    if (
+        incidentTiles.some(
+            ([col, row]) => !isValidWorldTile(col, row) || isTileBlockedByCrater(col, row, craters)
+        )
+    ) {
+        return false;
+    }
+
+    for (let i = 0; i < craters.length; i++) {
+        const crater = craters[i];
+        if (!crater || crater.graded) continue;
+        const distance = Math.hypot(vx - crater.cx, vy - crater.cy);
+        const rimOuter = crater.radius + (crater.rimBuffer ?? DEFAULT_RIM_BUFFER);
+        if (distance >= rimOuter + minOffset && distance <= rimOuter + maxOffset) {
+            return true;
+        }
+    }
+    return false;
+}

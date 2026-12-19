@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     findBestHaulJob,
+    findNearestDropoff,
     getCargoRoverCapacity,
     getHopperCap,
     getHaulableHopperTotal,
@@ -43,9 +44,9 @@ test('full producers without an uncapped output stop without venting', () => {
 test('Water shortage dispatches Ice at 2.5 t and prioritizes it, only with Ice headroom', () => {
     const resources = fullResources();
     resources.regolith = 0;
-    const ice = { id: 'ice', type: 'scrubber', col: 31, row: 30, connectedToHub: true, hopper: { ice: 2.5 } };
-    const regolith = { id: 'reg', type: 'sinterer', col: 31, row: 31, connectedToHub: true, hopper: { regolith: 12 } };
-    const builder = { structures: [regolith, ice], resources, roads: ['32,30'], landerCol: 30, landerRow: 30 };
+    const ice = { id: 'ice', type: 'scrubber', col: 31, row: 30, w: 2, h: 2, connectedToHub: true, hopper: { ice: 2.5 } };
+    const regolith = { id: 'reg', type: 'sinterer', col: 31, row: 32, w: 2, h: 2, connectedToHub: true, hopper: { regolith: 12 } };
+    const builder = { structures: [regolith, ice], resources, roads: ['33,30'], landerCol: 30, landerRow: 30 };
     assert.equal(findBestHaulJob(builder, { col: 30, row: 30 }).structId, 'ice');
     ice.hopper.ice = 2.49;
     assert.equal(findBestHaulJob(builder, { col: 30, row: 30 }).structId, 'reg');
@@ -57,8 +58,8 @@ test('Water shortage dispatches Ice at 2.5 t and prioritizes it, only with Ice h
 test('ordinary dispatch threshold and rover capacity remain unchanged', () => {
     const resources = fullResources();
     resources.regolith = 0;
-    const s = { id: 'reg', type: 'sinterer', col: 31, row: 30, connectedToHub: true, hopper: { regolith: 5.99 } };
-    const builder = { structures: [s], resources, roads: ['32,30'], landerCol: 30, landerRow: 30 };
+    const s = { id: 'reg', type: 'sinterer', col: 31, row: 30, w: 2, h: 2, connectedToHub: true, hopper: { regolith: 5.99 } };
+    const builder = { structures: [s], resources, roads: ['33,30'], landerCol: 30, landerRow: 30 };
     assert.equal(findBestHaulJob(builder, { col: 30, row: 30 }), null);
     s.hopper.regolith = 6;
     assert.equal(findBestHaulJob(builder, { col: 30, row: 30 }).structId, 'reg');
@@ -71,6 +72,34 @@ test('dock selection prefers cardinal roads, with diagonal fallback', () => {
     const s = { col: 30, row: 30, w: 2, h: 2 };
     assert.deepEqual(pickRoadDockTile(s, 29, 29, new Set(['29,29', '32,30'])), { col: 32, row: 30 });
     assert.deepEqual(pickRoadDockTile(s, 29, 29, new Set(['29,29'])), { col: 29, row: 29 });
+});
+
+test('2x2 drop-off selects an exterior road dock and reports its footprint center', () => {
+    const silo = {
+        id: 'silo-1', type: 'silo', col: 35, row: 30, w: 2, h: 2,
+        connectedToHub: true,
+    };
+    const lander = {
+        id: 'lm-lander', type: 'lander', col: 30, row: 30, w: 2, h: 2,
+    };
+    const builder = {
+        structures: [silo, lander],
+        roads: ['34,30', '37,30'],
+        resources: fullResources(),
+        landerCol: 30,
+        landerRow: 30,
+    };
+    assert.deepEqual(
+        findNearestDropoff(38, 30, 'regolith', builder, { silo: { w: 2, h: 2 } }),
+        {
+            structId: 'silo-1',
+            structType: 'silo',
+            col: 37,
+            row: 30,
+            centerCol: 36,
+            centerRow: 31,
+        }
+    );
 });
 
 test('Lander docking ignores footprint roads and chooses an exterior cardinal tile', () => {

@@ -4914,7 +4914,7 @@ export const UIController = (function createUIController() {
 
             if (elHint) {
                 elHint.textContent = activeSaveStatus === 'reset_required'
-                    ? 'Your pre-P5 v2 autosave is preserved. Start a fresh LZ-01 colony to create a compatible v3 save; legacy data will not be migrated.'
+                    ? 'Older colony preserved. Start a fresh LZ-01 colony to use the updated facility layout.'
                     : canSave
                     ? 'Saves the current expedition to a dedicated slot without overwriting other campaigns.'
                     : 'Start or load an expedition to create a new save slot. You can still load or import saved runs below.';
@@ -4925,8 +4925,8 @@ export const UIController = (function createUIController() {
             if (activeSaveStatus === 'reset_required') {
                 rows.push(`
                   <div class="slots-empty" role="status">
-                    <strong>PRE-P5 SAVE PRESERVED</strong><br>
-                    This v2 colony cannot be loaded safely with the 2x2 Lander. It has not been changed. Start a fresh LZ-01 colony to create a v3 save.
+                    <strong>OLDER COLONY PRESERVED</strong><br>
+                    Older colony preserved. Start a fresh LZ-01 colony to use the updated facility layout.
                   </div>
                 `);
             }
@@ -5091,10 +5091,10 @@ export const UIController = (function createUIController() {
                 } else {
                     const resetRequired = ActiveSave.getLastSaveStatus() === 'reset_required';
                     GameState.showToast(
-                        resetRequired ? 'PRE-P5 SAVE NOT IMPORTED' : 'IMPORT FAILED',
+                        resetRequired ? 'OLDER COLONY PRESERVED' : 'IMPORT FAILED',
                         resetRequired
-                            ? 'This v2 snapshot was left unchanged. Start a fresh LZ-01 colony for P5.'
-                            : 'Selected file is not a valid Regolith v3 save snapshot.',
+                            ? 'Older colony preserved. Start a fresh LZ-01 colony to use the updated facility layout.'
+                            : 'Selected file is not a valid Regolith save snapshot.',
                         'amber',
                         4.5
                     );
@@ -5113,8 +5113,8 @@ export const UIController = (function createUIController() {
                     closeModal();
                 } else if (ActiveSave.getLastSaveStatus() === 'reset_required') {
                     GameState.showToast(
-                        'PRE-P5 SAVE PRESERVED',
-                        'This v2 colony cannot be migrated safely. Start a fresh LZ-01 colony for P5.',
+                        'OLDER COLONY PRESERVED',
+                        'Older colony preserved. Start a fresh LZ-01 colony to use the updated facility layout.',
                         'amber',
                         5.0
                     );
@@ -5133,8 +5133,8 @@ export const UIController = (function createUIController() {
                     closeModal();
                 } else if (ActiveSave.getSlotSaveStatus(slotId) === 'reset_required') {
                     GameState.showToast(
-                        'PRE-P5 SAVE PRESERVED',
-                        'This v2 snapshot cannot be migrated safely. Start a fresh LZ-01 colony for P5.',
+                        'OLDER COLONY PRESERVED',
+                        'Older colony preserved. Start a fresh LZ-01 colony to use the updated facility layout.',
                         'amber',
                         5.0
                     );
@@ -5316,10 +5316,10 @@ export const UIController = (function createUIController() {
             CloudSave.setReady(user.uid);
         } catch (error) {
             if (ActiveSave.getLastSaveStatus() === 'reset_required') {
-                setCloudAccountStatus('PRE-P5 SAVE · FRESH LZ-01 COLONY REQUIRED', true);
+                setCloudAccountStatus('OLDER COLONY · FRESH LZ-01 COLONY REQUIRED', true);
                 GameState.showToast(
-                    'PRE-P5 SAVE PRESERVED',
-                    'A v2 cloud snapshot cannot be migrated safely. Start a fresh LZ-01 colony for P5.',
+                    'OLDER COLONY PRESERVED',
+                    'Older colony preserved. Start a fresh LZ-01 colony to use the updated facility layout.',
                     'amber',
                     5.0
                 );

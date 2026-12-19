@@ -30,9 +30,9 @@ test('a colony tick recovers a full Ice Pocket hopper after recalculating budget
     assert.equal(b.cargoRover.dockedBuildingId, 'lm-lander');
     b.roads = ['32,30', '33,30', '34,30', '35,30'];
     b.craters = [];
-    b.anomalies = [{ type: 'ice', col: 36, row: 31, discovered: true }];
+    b.anomalies = [{ id: 'test-ice', type: 'ice', vx: 37, vy: 31, discovered: true }];
     const scrubber = {
-        id: 'test-scrubber', type: 'scrubber', col: 36, row: 30,
+        id: 'test-scrubber', type: 'scrubber', col: 36, row: 30, w: 2, h: 2,
         hopper: { regolith: 0, ice: 0, o2: 72, food: 0 },
     };
     b.structures.push(scrubber);
