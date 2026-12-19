@@ -2059,7 +2059,7 @@ export const UIController = (function createUIController() {
             if (elStructCondLabel) elStructCondLabel.textContent = 'Structural Condition';
             const stateCls = cond < 35 ? 'is-crit' : cond < 50 ? 'is-worn' : 'is-ok';
             const stateLbl = struct.surgeDamaged
-                ? `${cond}% · SURGE TRIPPED`
+                ? `${cond}% · ${struct.hazardDamageSource === 'MICROMETEORITE' ? 'IMPACT' : 'SURGE'} TRIPPED`
                 : cond < 50
                     ? `${cond}% · DEGRADED (−40% OUTPUT)`
                     : cond < 80
@@ -2162,13 +2162,16 @@ export const UIController = (function createUIController() {
 
         if (showRepair) {
             const stormLock = Boolean(
-                struct.surgeDamaged && b.solarFlare && b.solarFlare.state === 'ACTIVE'
+                struct.surgeDamaged &&
+                    struct.hazardDamageSource !== 'MICROMETEORITE' &&
+                    b.solarFlare &&
+                    b.solarFlare.state === 'ACTIVE'
             );
             const canPay = b.resources.regolith >= repairCost && !stormLock;
             elBtnStructRepair.classList.remove('is-hidden');
             elBtnStructRepair.disabled = !canPay;
             elBtnStructRepair.textContent = stormLock
-                ? 'SURGE REPAIR HELD (STORM ACTIVE)'
+                ? 'CME REPAIR HELD (STORM ACTIVE)'
                 : `REPAIR (${repairCost}t REGOLITH)`;
         } else {
             elBtnStructRepair.classList.add('is-hidden');
@@ -3478,9 +3481,16 @@ export const UIController = (function createUIController() {
             const sf = b.solarFlare;
             const commsBlackout = Boolean(sf && sf.state === 'ACTIVE');
             const botAway = !BaseBuilderEngine.isBotInSafeZone();
+            const hazardDirector = b.hazardDirector;
+            const micrometeoriteAlert = Boolean(
+                hazardDirector &&
+                    hazardDirector.micrometeoriteAlertRemainingSec > 0 &&
+                    hazardDirector.lastMicrometeorite
+            );
 
             if (sf && !ls.colonyLost) {
                 elFlareBanner.classList.remove('is-active', 'is-reminder');
+                elBtnFlareSafemode.classList.remove('is-hidden');
                 if (sf.state === 'WARNING') {
                     elFlareBanner.classList.remove('is-hidden');
                     elFlareBannerTitle.textContent = `SOLAR FLARE DETECTED — CME IMPACT IN ${formatSecClock(sf.phaseRemainingSec)}`;
@@ -3498,11 +3508,23 @@ export const UIController = (function createUIController() {
                     elFlareBannerTitle.textContent = `SOLAR STORM ACTIVE — RADIATION BLACKOUT ${formatSecClock(sf.phaseRemainingSec)}`;
                     elFlareBannerSub.textContent = sf.safeModeEnabled
                         ? 'Comms Blackout (Resupply paused) · Safe Mode shielding grid (Solar −70%, Sinterers halted)'
-                        : `Comms Blackout (Resupply paused)${sf.damagedCount > 0 ? ` · ${sf.damagedCount} module${sf.damagedCount > 1 ? 's' : ''} surge-tripped` : ' · Grid unshielded'}`;
+                        : `Comms Blackout (Resupply paused)${sf.damagedCount > 0 ? ` · ${sf.damagedCount} damaged module${sf.damagedCount > 1 ? 's' : ''} offline` : ' · Grid unshielded'}`;
                     elBtnFlareSafemode.textContent = sf.safeModeEnabled
                         ? 'SAFE MODE: ON · SHIELDED'
                         : 'SAFE MODE / SHIELD GRID';
                     elBtnFlareSafemode.classList.toggle('is-shielded', sf.safeModeEnabled);
+                    elBtnFlareRecall.classList.add('is-hidden');
+                } else if (micrometeoriteAlert) {
+                    const impact = hazardDirector.lastMicrometeorite;
+                    const impactSpec = BUILD_CATALOG[impact.structureType];
+                    elFlareBanner.classList.remove('is-hidden');
+                    elFlareBannerTitle.textContent =
+                        `MICROMETEORITE IMPACT · ${impactSpec ? impactSpec.name.toUpperCase() : 'STRUCTURE'} [${BaseBuilderEngine.coordCode(impact.col, impact.row)}]`;
+                    elFlareBannerSub.textContent = impact.tripped
+                        ? `LOCAL BREAKER TRIPPED · ${impact.condition}% CONDITION${impact.evacuatedRovers ? ` · ${impact.evacuatedRovers} rover${impact.evacuatedRovers === 1 ? '' : 's'} evacuated` : ''} · Manual repair available.`
+                        : `${impact.condition}% STRUCTURAL CONDITION · Localized damage; colony operations continue.`;
+                    elBtnFlareSafemode.classList.remove('is-shielded');
+                    elBtnFlareSafemode.classList.add('is-hidden');
                     elBtnFlareRecall.classList.add('is-hidden');
                 } else if (sf.safeModeEnabled) {
                     elFlareBanner.classList.remove('is-hidden');
@@ -3518,18 +3540,26 @@ export const UIController = (function createUIController() {
                 }
 
                 // Sync Colony Panel Solar Weather & Grid Shield box
-                elColonyWeatherBox.classList.toggle('is-warning', sf.state === 'WARNING');
+                elColonyWeatherBox.classList.toggle(
+                    'is-warning',
+                    sf.state === 'WARNING' || micrometeoriteAlert
+                );
                 elColonyWeatherBox.classList.toggle('is-active', sf.state === 'ACTIVE');
                 elColonyWeatherBox.classList.toggle('is-shielded', sf.safeModeEnabled);
-                elColonyWeatherVal.classList.toggle('is-warning', sf.state === 'WARNING');
+                elColonyWeatherVal.classList.toggle(
+                    'is-warning',
+                    sf.state === 'WARNING' || micrometeoriteAlert
+                );
                 elColonyWeatherVal.classList.toggle('is-active', sf.state === 'ACTIVE');
                 if (sf.state === 'WARNING') {
                     elColonyWeatherVal.textContent = `CME ${formatSecClock(sf.phaseRemainingSec)}`;
                 } else if (sf.state === 'ACTIVE') {
                     elColonyWeatherVal.textContent = `STORM ${formatSecClock(sf.phaseRemainingSec)}`;
                 } else {
-                    elColonyWeatherVal.textContent = sf.damagedCount > 0
-                        ? `CLEAR · ${sf.damagedCount} SURGE`
+                    elColonyWeatherVal.textContent = micrometeoriteAlert
+                        ? 'MICROMETEORITE'
+                        : sf.damagedCount > 0
+                        ? `CLEAR · ${sf.damagedCount} DAMAGE`
                         : 'NOMINAL';
                 }
                 elBtnHudSafemode.classList.toggle('is-on', sf.safeModeEnabled);
@@ -3538,7 +3568,7 @@ export const UIController = (function createUIController() {
                 elColonyShieldSub.textContent = sf.safeModeEnabled
                     ? 'Shield ON (−1.5 kW): Solar −70%, Sinterers halted, rovers locked & SRV-02 recharge paused.'
                     : sf.damagedCount > 0
-                        ? `${sf.damagedCount} surge-tripped module${sf.damagedCount > 1 ? 's' : ''} — tap flashing wrench on map to repair.`
+                        ? `${sf.damagedCount} damaged module${sf.damagedCount > 1 ? 's' : ''} offline — tap the wrench on the map to repair.`
                         : 'Shields production from CME surges (−1.5 kW, Solar −70%, halts Sinterers & locks rovers).';
             }
 

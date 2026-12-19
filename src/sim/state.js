@@ -10,6 +10,8 @@ import { MissionArchive } from './archive.js';
 /* ===================================================================
            3. CENTRAL GAME STATE & STATE MACHINE
            =================================================================== */
+import { HAZARD_TUNING, randomHazardInterval } from '../data/hazardTuning.js';
+
 export const GameState = {
     phase: 'ORBIT_SELECT',
     metSeconds: 0,
@@ -334,11 +336,14 @@ export const GameState = {
         solarFlare: {
             state: 'CLEAR', // 'CLEAR' | 'WARNING' | 'ACTIVE'
             phase4ElapsedSec: 0,
-            nextFlareInSec: 195,
+            nextFlareInSec: randomHazardInterval(
+                HAZARD_TUNING.FLARE_CLEAR_GAP_MIN_SEC,
+                HAZARD_TUNING.FLARE_CLEAR_GAP_MAX_SEC
+            ),
             phaseRemainingSec: 0,
             phaseDurationSec: 0,
-            warningDurationSec: 30,
-            stormDurationSec: 25,
+            warningDurationSec: HAZARD_TUNING.FLARE_WARNING_DURATION_SEC,
+            stormDurationSec: HAZARD_TUNING.FLARE_BASE_STORM_DURATION_SEC,
             safeModeEnabled: false,
             surgeApplied: false,
             damagedCount: 0,
@@ -346,6 +351,15 @@ export const GameState = {
             flaresSurvived: 0,
             intensityLevel: 1.0,
             audioCueTimer: 0,
+        },
+        hazardDirector: {
+            activeHazard: null,
+            nextMicrometeoriteInSec: randomHazardInterval(
+                HAZARD_TUNING.MICROMETEORITE_INTERVAL_MIN_SEC,
+                HAZARD_TUNING.MICROMETEORITE_INTERVAL_MAX_SEC
+            ),
+            micrometeoriteAlertRemainingSec: 0,
+            lastMicrometeorite: null,
         },
         milestones: {
             completed: [],

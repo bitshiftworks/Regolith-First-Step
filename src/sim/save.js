@@ -5,6 +5,7 @@ import {
   CARGO_CATALOG,
   WEARABLE_STRUCT_TYPES,
 } from '../data/config.js';
+import { HAZARD_TUNING, randomHazardInterval } from '../data/hazardTuning.js';
 import { AudioFX } from '../audio/audio.js';
 import { GameState } from './state.js';
 
@@ -182,6 +183,7 @@ export const ActiveSave = (function createActiveSave() {
         structures: cloneJSON(b.structures),
         resupply: cloneJSON(b.resupply),
         solarFlare: cloneJSON(b.solarFlare),
+        hazardDirector: cloneJSON(b.hazardDirector),
         milestones: cloneJSON(b.milestones),
         roverUpgradeTier: Number(b.roverUpgradeTier) || 0,
         marsProgram: b.marsProgram ? cloneJSON(b.marsProgram) : null,
@@ -489,18 +491,31 @@ export const ActiveSave = (function createActiveSave() {
 
       if (sb.solarFlare) {
         Object.assign(b.solarFlare, cloneJSON(sb.solarFlare));
-        b.solarFlare.flaresSurvived = Number(b.solarFlare.flaresSurvived) || 0;
+        const flaresSurvived = Number(b.solarFlare.flaresSurvived);
+        b.solarFlare.flaresSurvived =
+          Number.isFinite(flaresSurvived) && flaresSurvived > 0 ? flaresSurvived : 0;
+        const savedIntensity = Number(b.solarFlare.intensityLevel);
         b.solarFlare.intensityLevel =
-          Number(b.solarFlare.intensityLevel) || 1 + b.solarFlare.flaresSurvived * 0.22;
+          Number.isFinite(savedIntensity) && savedIntensity >= 1
+            ? Math.min(HAZARD_TUNING.FLARE_MAX_INTENSITY, savedIntensity)
+            : Math.min(
+                HAZARD_TUNING.FLARE_MAX_INTENSITY,
+                1 +
+                  b.solarFlare.flaresSurvived *
+                    HAZARD_TUNING.FLARE_INTENSITY_PER_SURVIVED
+              );
       } else {
         b.solarFlare = {
           state: 'CLEAR',
           phase4ElapsedSec: 0,
-          nextFlareInSec: 180 + Math.random() * 60,
+          nextFlareInSec: randomHazardInterval(
+            HAZARD_TUNING.FLARE_CLEAR_GAP_MIN_SEC,
+            HAZARD_TUNING.FLARE_CLEAR_GAP_MAX_SEC
+          ),
           phaseRemainingSec: 0,
           phaseDurationSec: 0,
-          warningDurationSec: 30,
-          stormDurationSec: 25,
+          warningDurationSec: HAZARD_TUNING.FLARE_WARNING_DURATION_SEC,
+          stormDurationSec: HAZARD_TUNING.FLARE_BASE_STORM_DURATION_SEC,
           safeModeEnabled: false,
           surgeApplied: false,
           damagedCount: 0,
@@ -510,6 +525,74 @@ export const ActiveSave = (function createActiveSave() {
           audioCueTimer: 0,
         };
       }
+      const maxFlareInterval = HAZARD_TUNING.FLARE_CLEAR_GAP_MAX_SEC;
+      const nextFlareInSec = b.solarFlare.nextFlareInSec;
+      b.solarFlare.nextFlareInSec =
+        typeof nextFlareInSec === 'number' && Number.isFinite(nextFlareInSec)
+          ? Math.max(0, Math.min(maxFlareInterval, nextFlareInSec))
+          : randomHazardInterval(
+              HAZARD_TUNING.FLARE_CLEAR_GAP_MIN_SEC,
+              HAZARD_TUNING.FLARE_CLEAR_GAP_MAX_SEC
+            );
+      const savedHazardDirector =
+        sb.hazardDirector &&
+        typeof sb.hazardDirector === 'object' &&
+        !Array.isArray(sb.hazardDirector)
+          ? cloneJSON(sb.hazardDirector)
+          : {};
+      const nextMicrometeoriteInSec = savedHazardDirector.nextMicrometeoriteInSec;
+      const micrometeoriteAlertRemainingSec =
+        savedHazardDirector.micrometeoriteAlertRemainingSec;
+      const lastMicrometeorite = savedHazardDirector.lastMicrometeorite;
+      const validLastMicrometeorite = Boolean(
+        lastMicrometeorite &&
+          typeof lastMicrometeorite === 'object' &&
+          !Array.isArray(lastMicrometeorite) &&
+          typeof lastMicrometeorite.structureId === 'string' &&
+          typeof lastMicrometeorite.structureType === 'string' &&
+          Number.isFinite(lastMicrometeorite.col) &&
+          Number.isFinite(lastMicrometeorite.row) &&
+          Number.isFinite(lastMicrometeorite.condition) &&
+          typeof lastMicrometeorite.tripped === 'boolean' &&
+          Number.isFinite(lastMicrometeorite.evacuatedRovers)
+      );
+      b.hazardDirector = {
+        activeHazard:
+          b.solarFlare.state === 'WARNING' || b.solarFlare.state === 'ACTIVE'
+            ? 'SOLAR_FLARE'
+            : savedHazardDirector.activeHazard === 'MICROMETEORITE' &&
+                typeof micrometeoriteAlertRemainingSec === 'number' &&
+                Number.isFinite(micrometeoriteAlertRemainingSec) &&
+                validLastMicrometeorite &&
+                micrometeoriteAlertRemainingSec > 0
+              ? 'MICROMETEORITE'
+              : null,
+        nextMicrometeoriteInSec:
+          typeof nextMicrometeoriteInSec === 'number' &&
+          Number.isFinite(nextMicrometeoriteInSec)
+            ? Math.max(
+                0,
+                Math.min(HAZARD_TUNING.MICROMETEORITE_INTERVAL_MAX_SEC, nextMicrometeoriteInSec)
+              )
+            : randomHazardInterval(
+                HAZARD_TUNING.MICROMETEORITE_INTERVAL_MIN_SEC,
+                HAZARD_TUNING.MICROMETEORITE_INTERVAL_MAX_SEC
+              ),
+        micrometeoriteAlertRemainingSec:
+          b.solarFlare.state === 'CLEAR' &&
+          typeof micrometeoriteAlertRemainingSec === 'number' &&
+          Number.isFinite(micrometeoriteAlertRemainingSec) &&
+          validLastMicrometeorite
+            ? Math.max(
+                0,
+                Math.min(
+                  HAZARD_TUNING.MICROMETEORITE_ALERT_DURATION_SEC,
+                  micrometeoriteAlertRemainingSec
+                )
+              )
+            : 0,
+        lastMicrometeorite: validLastMicrometeorite ? lastMicrometeorite : null,
+      };
 
       const defaultMilestones = {
         completed: [],

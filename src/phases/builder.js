@@ -8,6 +8,7 @@ import {
     MILESTONE_DEFS,
     MTV_CONFIG,
 } from '../data/config.js';
+import { HAZARD_TUNING, randomHazardInterval } from '../data/hazardTuning.js';
 import { ROVER_TUNING } from '../data/roverTuning.js';
 
 import {
@@ -1746,7 +1747,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const missingRatio = Math.max(0, Math.min(1, (100 - cond) / 100));
         const wearCost = needsWearRepair ? Math.max(1, Math.ceil(baseBuildCost * 0.4 * missingRatio)) : 0;
 
-        // Surge damage adds a small flat diagnostic/bus reset cost
+        // A tripped breaker adds a small flat diagnostic/bus reset cost.
         const surgeCost = needsSurgeRepair ? 3 : 0;
 
         return wearCost + surgeCost;
@@ -1765,7 +1766,12 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         if (!struct) return false;
         const cost = getRepairCost(struct);
         if (cost <= 0) return false;
-        if (struct.surgeDamaged && b.solarFlare && b.solarFlare.state === 'ACTIVE') {
+        if (
+            struct.surgeDamaged &&
+            struct.hazardDamageSource !== 'MICROMETEORITE' &&
+            b.solarFlare &&
+            b.solarFlare.state === 'ACTIVE'
+        ) {
             AudioFX.playAlert();
             GameState.showToast(
                 'REPAIR HELD · CME STORM ACTIVE',
@@ -1792,6 +1798,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             struct.surgeDamaged = false;
             struct.repairing = false;
             struct.repairProgress = 0;
+            delete struct.hazardDamageSource;
         }
         recalcColonyBudgets();
         const pos = tileCenter(struct.col, struct.row);
@@ -2918,15 +2925,18 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             deliveryCount: 1,
         };
 
-        // Initialize periodic Solar Flare (CME) weather cycle (first flare 180-240s, never < 60s)
+        // Initialize periodic Solar Flare (CME) weather cycle.
         b.solarFlare = {
             state: 'CLEAR',
             phase4ElapsedSec: 0,
-            nextFlareInSec: 180 + Math.random() * 60,
+            nextFlareInSec: randomHazardInterval(
+                HAZARD_TUNING.FLARE_CLEAR_GAP_MIN_SEC,
+                HAZARD_TUNING.FLARE_CLEAR_GAP_MAX_SEC
+            ),
             phaseRemainingSec: 0,
             phaseDurationSec: 0,
-            warningDurationSec: 30,
-            stormDurationSec: 25,
+            warningDurationSec: HAZARD_TUNING.FLARE_WARNING_DURATION_SEC,
+            stormDurationSec: HAZARD_TUNING.FLARE_BASE_STORM_DURATION_SEC,
             safeModeEnabled: false,
             surgeApplied: false,
             damagedCount: 0,
@@ -2934,6 +2944,15 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             flaresSurvived: 0,
             intensityLevel: 1.0,
             audioCueTimer: 0,
+        };
+        b.hazardDirector = {
+            activeHazard: null,
+            nextMicrometeoriteInSec: randomHazardInterval(
+                HAZARD_TUNING.MICROMETEORITE_INTERVAL_MIN_SEC,
+                HAZARD_TUNING.MICROMETEORITE_INTERVAL_MAX_SEC
+            ),
+            micrometeoriteAlertRemainingSec: 0,
+            lastMicrometeorite: null,
         };
 
         // Spawn Launch #1 Supply Pod physically on its landing tile (auto-unloads in 3s if adjacent via Precision Drop, else awaits retrieval!)
@@ -3020,29 +3039,30 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         // Unshielded CME impact deals immediate radiation/thermal wear to all wearable structures
         b.structures.forEach((s) => {
             if (isWearableStruct(s)) {
-                const wearHit = Math.round((12 + Math.random() * 8) * intensity);
+                const wearHit = Math.round(
+                    (HAZARD_TUNING.UNSHIELDED_STRUCTURE_WEAR_MIN +
+                        Math.random() *
+                            (HAZARD_TUNING.UNSHIELDED_STRUCTURE_WEAR_MAX -
+                                HAZARD_TUNING.UNSHIELDED_STRUCTURE_WEAR_MIN)) *
+                        intensity
+                );
                 s.condition = Math.max(5, getStructCondition(s) - wearHit);
             }
         });
 
         const eligible = b.structures.filter(
-            (s) =>
-                (s.type === 'sinterer' ||
-                    s.type === 'hydroponics' ||
-                    s.type === 'scrubber' ||
-                    s.type === 'substation' ||
-                    s.type === 'comms_relay' ||
-                    s.type === 'landing_pad' ||
-                    s.type === 'maintenance_bay' ||
-                    s.type === 'launch_complex') &&
-                !s.surgeDamaged
+            (s) => HAZARD_TUNING.CME_TRIP_ELIGIBLE_TYPES.includes(s.type) && !s.surgeDamaged
         );
         if (eligible.length === 0) {
             recalcColonyBudgets();
             return 0;
         }
 
-        const tripChance = Math.min(0.92, 0.55 + (intensity - 1) * 0.25);
+        const tripChance = Math.min(
+            HAZARD_TUNING.SURGE_TRIP_MAX_CHANCE,
+            HAZARD_TUNING.SURGE_TRIP_BASE_CHANCE +
+                (intensity - 1) * HAZARD_TUNING.SURGE_TRIP_PER_INTENSITY
+        );
         const tripped = [];
         eligible.forEach((s) => {
             if (Math.random() < tripChance) tripped.push(s);
@@ -3053,6 +3073,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         tripped.forEach((s) => {
             s.surgeDamaged = true;
+            s.hazardDamageSource = 'CME';
             s.repairing = false;
             s.repairProgress = 0;
             const pos = tileCenter(s.col, s.row);
@@ -3061,6 +3082,75 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         recalcColonyBudgets();
         return tripped.length;
+    }
+
+    function triggerMicrometeoriteImpact() {
+        const b = GameState.builder;
+        const director = b.hazardDirector;
+        const targets = b.structures.filter(isWearableStruct);
+        director.nextMicrometeoriteInSec = randomHazardInterval(
+            HAZARD_TUNING.MICROMETEORITE_INTERVAL_MIN_SEC,
+            HAZARD_TUNING.MICROMETEORITE_INTERVAL_MAX_SEC
+        );
+        if (targets.length === 0) return false;
+
+        const struct = targets[Math.floor(Math.random() * targets.length)];
+        const wearHit = Math.round(
+            HAZARD_TUNING.MICROMETEORITE_CONDITION_WEAR_MIN +
+                Math.random() *
+                    (HAZARD_TUNING.MICROMETEORITE_CONDITION_WEAR_MAX -
+                        HAZARD_TUNING.MICROMETEORITE_CONDITION_WEAR_MIN)
+        );
+        struct.condition = Math.max(0, getStructCondition(struct) - wearHit);
+
+        let tripped = false;
+        let evacuatedRovers = 0;
+        if (
+            !struct.surgeDamaged &&
+            HAZARD_TUNING.MICROMETEORITE_TRIP_ELIGIBLE_TYPES.includes(struct.type) &&
+            Math.random() < HAZARD_TUNING.MICROMETEORITE_LOCAL_TRIP_CHANCE
+        ) {
+            struct.surgeDamaged = true;
+            struct.hazardDamageSource = 'MICROMETEORITE';
+            struct.repairing = false;
+            struct.repairProgress = 0;
+            tripped = true;
+            if (struct.type === 'rover_garage') {
+                evacuatedRovers = evacuateGarageRovers(struct);
+            }
+        }
+
+        const pos = tileCenter(struct.col, struct.row);
+        b.ripples.push({ x: pos.x, y: pos.y, age: 0, maxAge: 1.35, color: '#f59e0b' });
+        director.activeHazard = 'MICROMETEORITE';
+        director.micrometeoriteAlertRemainingSec =
+            HAZARD_TUNING.MICROMETEORITE_ALERT_DURATION_SEC;
+        director.lastMicrometeorite = {
+            structureId: struct.id,
+            structureType: struct.type,
+            col: struct.col,
+            row: struct.row,
+            condition: struct.condition,
+            tripped,
+            evacuatedRovers,
+        };
+        recalcColonyBudgets();
+
+        const spec = BUILD_CATALOG[struct.type];
+        const impactTitle = tripped
+            ? `MICROMETEORITE IMPACT · ${spec ? spec.name.toUpperCase() : 'STRUCTURE'} TRIPPED`
+            : `MICROMETEORITE IMPACT · ${spec ? spec.name.toUpperCase() : 'STRUCTURE'} WORN`;
+        const impactNotes = [
+            `${wearHit} condition points lost at [${coordCode(struct.col, struct.row)}].`,
+            tripped ? 'Local breaker trip; manual repair is available immediately.' : '',
+            evacuatedRovers > 0
+                ? `${evacuatedRovers} rover${evacuatedRovers === 1 ? '' : 's'} evacuated from the Garage.`
+                : '',
+        ].filter(Boolean);
+        GameState.showToast(impactTitle, impactNotes.join(' '), tripped ? 'amber' : 'cyan', 6.0);
+        GameState.emit('BUILDER_UPDATED');
+        ActiveSave.save('autosave');
+        return true;
     }
 
     function isSafeModeOn() {
@@ -3179,7 +3269,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         const spec = BUILD_CATALOG[struct.type];
         const code = coordCode(struct.col, struct.row);
 
-        if (sf.state === 'ACTIVE') {
+        if (sf.state === 'ACTIVE' && struct.hazardDamageSource !== 'MICROMETEORITE') {
             AudioFX.playAlert();
             GameState.showToast(
                 `REPAIR HELD · CME STORM ACTIVE [${code}]`,
@@ -3195,7 +3285,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             AudioFX.playStepTap();
             GameState.showToast(
                 `REPAIR IN PROGRESS · ${spec ? spec.name.toUpperCase() : 'MODULE'} [${code}]`,
-                `Clearing surge breakers (${pct}% complete · drawing 1.2 kW).`,
+                `${struct.hazardDamageSource === 'MICROMETEORITE' ? 'Clearing impact breakers' : 'Clearing surge breakers'} (${pct}% complete · drawing 1.2 kW).`,
                 'amber',
                 3.2
             );
@@ -3212,10 +3302,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         b.ripples.push({ x: pos.x, y: pos.y, age: 0, maxAge: 0.9, color: '#f59e0b' });
         AudioFX.playSelect();
         GameState.showToast(
-            `SURGE REPAIR INITIATED · ${spec ? spec.name.toUpperCase() : 'MODULE'} [${code}]`,
+            `${struct.hazardDamageSource === 'MICROMETEORITE' ? 'IMPACT' : 'SURGE'} REPAIR INITIATED · ${spec ? spec.name.toUpperCase() : 'MODULE'} [${code}]`,
             b.paused
                 ? 'Diagnostic reset queued (−2.5 kWh pulse). Unpause to complete 3.5s restoration.'
-                : 'Resetting radiation-tripped breakers (−2.5 kWh pulse, 3.5s restoration).',
+                : `${struct.hazardDamageSource === 'MICROMETEORITE' ? 'Resetting impact-tripped breakers' : 'Resetting radiation-tripped breakers'} (−2.5 kWh pulse, 3.5s restoration).`,
             'amber',
             4.0
         );
@@ -3451,6 +3541,21 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         );
         if (alternate) return alternate;
         return getShelter(LANDER_SHELTER_ID);
+    }
+
+    function evacuateGarageRovers(garage) {
+        let evacuated = 0;
+        getRoverAdapters().forEach((adapter) => {
+            if (adapter.dockedBuildingId !== garage.id) return;
+            const shelter = chooseShelterForReturn(adapter);
+            const emergency =
+                !isShelterOnline(shelter.id) ||
+                !hasOpenShelterBay(shelter, adapter.rover);
+            adapter.homeBuildingId = shelter.id;
+            snapRoverIntoShelter(adapter, shelter.id, emergency);
+            evacuated++;
+        });
+        return evacuated;
     }
 
     function setRoverReturnTarget(adapter, returnState = 'RETURNING') {
@@ -6081,6 +6186,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                                 target.surgeDamaged = false;
                                 target.repairing = false;
                                 target.repairProgress = 0;
+                                delete target.hazardDamageSource;
                             }
                             const pos = tileCenter(target.col, target.row);
                             b.ripples.push({ x: pos.x, y: pos.y, age: 0, maxAge: 1.0, color: '#fb923c' });
@@ -6139,12 +6245,19 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         // Advance active surge-damaged module repairs (3.5s at 1x, paused during full brownout)
         let anyRepaired = false;
         b.structures.forEach((s) => {
-            if (s.surgeDamaged && s.repairing && !b.resources.brownout && b.solarFlare.state !== 'ACTIVE') {
+            if (
+                s.surgeDamaged &&
+                s.repairing &&
+                !b.resources.brownout &&
+                (b.solarFlare.state !== 'ACTIVE' ||
+                    s.hazardDamageSource === 'MICROMETEORITE')
+            ) {
                 s.repairProgress = Math.min(1, (s.repairProgress || 0) + (dt * b.speed) / 3.5);
                 if (s.repairProgress >= 1) {
                     s.surgeDamaged = false;
                     s.repairing = false;
                     s.repairProgress = 0;
+                    delete s.hazardDamageSource;
                     anyRepaired = true;
                     const spec = BUILD_CATALOG[s.type];
                     const pos = tileCenter(s.col, s.row);
@@ -6412,7 +6525,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         ? 0.26
                         : 0.16;
             const normalWear = baseRatePerHr * simHours * dustMitigation;
-            const stormWear = cmeActiveUnshielded ? 0.42 * cmeIntensity * wearDt : 0;
+            const stormWear = cmeActiveUnshielded
+                ? HAZARD_TUNING.ACTIVE_STORM_WEAR_PER_SIM_SECOND *
+                  cmeIntensity *
+                  wearDt
+                : 0;
             s.condition = Math.max(0, s.condition - normalWear - stormWear);
         });
 
@@ -6643,34 +6760,66 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         }
 
 
-        // 5. PERIODIC SOLAR FLARE (CME) WEATHER CYCLE (scaled by b.speed, respects Pause)
+        // 5. COLONY HAZARD DIRECTOR (scaled by b.speed, respects Pause)
         const sf = b.solarFlare;
+        const hazardDirector = b.hazardDirector;
+        if (hazardDirector.activeHazard === 'MICROMETEORITE') {
+            hazardDirector.micrometeoriteAlertRemainingSec = Math.max(
+                0,
+                (Number(hazardDirector.micrometeoriteAlertRemainingSec) || 0) - dt
+            );
+            if (hazardDirector.micrometeoriteAlertRemainingSec <= 0) {
+                hazardDirector.activeHazard = null;
+            }
+        }
         if (sf) {
             if (sf.state === 'CLEAR') {
                 sf.phase4ElapsedSec = (sf.phase4ElapsedSec || 0) + scaledDt;
-                sf.nextFlareInSec = Math.max(0, (sf.nextFlareInSec || 180) - scaledDt);
-                if (sf.phase4ElapsedSec >= 60 && sf.nextFlareInSec <= 0) {
+                sf.nextFlareInSec = Math.max(
+                    0,
+                    (Number(sf.nextFlareInSec) || 0) - scaledDt
+                );
+                if (
+                    sf.nextFlareInSec <= 0 &&
+                    hazardDirector.activeHazard !== 'MICROMETEORITE'
+                ) {
                     sf.state = 'WARNING';
-                    sf.phaseDurationSec = sf.warningDurationSec || 30;
+                    sf.warningDurationSec = HAZARD_TUNING.FLARE_WARNING_DURATION_SEC;
+                    sf.phaseDurationSec = HAZARD_TUNING.FLARE_WARNING_DURATION_SEC;
                     sf.phaseRemainingSec = sf.phaseDurationSec;
                     sf.surgeApplied = false;
                     sf.flareCount = (sf.flareCount || 0) + 1;
+                    hazardDirector.activeHazard = 'SOLAR_FLARE';
+                    if (HAZARD_TUNING.AUTO_SET_SPEED_TO_ONE_ON_WARNING) b.speed = 1;
                     AudioFX.playAlert();
                     GameState.showToast(
-                        'SOLAR FLARE DETECTED — CME IMPACT IN T-00:30',
+                        `SOLAR FLARE DETECTED — CME IMPACT IN ${sf.warningDurationSec}s`,
                         'High-energy coronal mass ejection inbound! Engage SAFE MODE / SHIELD GRID and recall SRV-02 to Lander perimeter before impact.',
                         'amber',
                         8.0
                     );
                     GameState.emit('BUILDER_UPDATED');
-                    ActiveSave.save('flare-warn');
+                    ActiveSave.save('autosave');
                 }
             } else if (sf.state === 'WARNING') {
+                if (HAZARD_TUNING.AUTO_SET_SPEED_TO_ONE_ON_WARNING) b.speed = 1;
                 sf.phaseRemainingSec = Math.max(0, sf.phaseRemainingSec - scaledDt);
                 if (sf.phaseRemainingSec <= 0) {
                     const survived = Number(sf.flaresSurvived) || 0;
-                    sf.intensityLevel = Math.min(2.4, Number((1 + survived * 0.22).toFixed(2)));
-                    sf.stormDurationSec = Math.min(48, 25 + survived * 5);
+                    sf.intensityLevel = Math.min(
+                        HAZARD_TUNING.FLARE_MAX_INTENSITY,
+                        Number(
+                            (
+                                1 +
+                                survived * HAZARD_TUNING.FLARE_INTENSITY_PER_SURVIVED
+                            ).toFixed(2)
+                        )
+                    );
+                    sf.stormDurationSec = Math.min(
+                        HAZARD_TUNING.FLARE_MAX_STORM_DURATION_SEC,
+                        HAZARD_TUNING.FLARE_BASE_STORM_DURATION_SEC +
+                            survived * HAZARD_TUNING.FLARE_STORM_DURATION_PER_SURVIVED_SEC
+                    );
                     const flareClass =
                         survived >= 4
                             ? 'CLASS X4+'
@@ -6685,7 +6834,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     sf.state = 'ACTIVE';
                     sf.phaseDurationSec = sf.stormDurationSec;
                     sf.phaseRemainingSec = sf.phaseDurationSec;
-                    sf.audioCueTimer = 11.5;
+                    sf.audioCueTimer =
+                        HAZARD_TUNING.RADIATION_AUDIO_CUE_INTERVAL_SEC;
                     AudioFX.playSolarFlareAlert(false);
 
                     let trippedCount = 0;
@@ -6738,7 +6888,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         8.0
                     );
                     GameState.emit('BUILDER_UPDATED');
-                    ActiveSave.save('flare-active');
+                    ActiveSave.save('autosave');
                 }
             } else if (sf.state === 'ACTIVE') {
                 // If SRV-02 is still outside Lander perimeter during active storm, bypass with 1 Bot Part or stall it
@@ -6818,7 +6968,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 sf.audioCueTimer = (sf.audioCueTimer || 0) - dt;
                 if (sf.audioCueTimer <= 0 && sf.phaseRemainingSec > 4) {
                     AudioFX.playSolarFlareAlert(true);
-                    sf.audioCueTimer = 11.5;
+                    sf.audioCueTimer = HAZARD_TUNING.RADIATION_AUDIO_CUE_INTERVAL_SEC;
                 }
 
                 sf.phaseRemainingSec = Math.max(0, sf.phaseRemainingSec - scaledDt);
@@ -6828,8 +6978,25 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     sf.phaseDurationSec = 0;
                     sf.surgeApplied = false;
                     sf.flaresSurvived = (Number(sf.flaresSurvived) || 0) + 1;
-                    sf.intensityLevel = Math.min(2.4, Number((1 + sf.flaresSurvived * 0.22).toFixed(2)));
-                    sf.nextFlareInSec = Math.max(125, 180 - sf.flaresSurvived * 10) + Math.random() * 55;
+                    sf.intensityLevel = Math.min(
+                        HAZARD_TUNING.FLARE_MAX_INTENSITY,
+                        Number(
+                            (
+                                1 +
+                                sf.flaresSurvived *
+                                    HAZARD_TUNING.FLARE_INTENSITY_PER_SURVIVED
+                            ).toFixed(2)
+                        )
+                    );
+                    sf.nextFlareInSec = randomHazardInterval(
+                        HAZARD_TUNING.FLARE_CLEAR_GAP_MIN_SEC,
+                        HAZARD_TUNING.FLARE_CLEAR_GAP_MAX_SEC
+                    );
+                    hazardDirector.activeHazard = null;
+                    hazardDirector.nextMicrometeoriteInSec = randomHazardInterval(
+                        HAZARD_TUNING.MICROMETEORITE_INTERVAL_MIN_SEC,
+                        HAZARD_TUNING.MICROMETEORITE_INTERVAL_MAX_SEC
+                    );
                     AudioFX.playObjectRestored();
 
                     const recoveryNotes = [
@@ -6842,7 +7009,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     }
                     if (sf.damagedCount > 0) {
                         recoveryNotes.push(
-                            `Tap ${sf.damagedCount} surge-damaged module${sf.damagedCount > 1 ? 's' : ''} (amber wrench) to repair.`
+                            `Tap ${sf.damagedCount} damaged module${sf.damagedCount > 1 ? 's' : ''} (amber wrench) to repair.`
                         );
                     }
                     if (bot.radiationFault) {
@@ -6859,8 +7026,21 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                         7.2
                     );
                     GameState.emit('BUILDER_UPDATED');
-                    ActiveSave.save('flare-clear');
+                    ActiveSave.save('autosave');
                 }
+            }
+        }
+
+        if (sf && sf.state === 'CLEAR' && hazardDirector.activeHazard !== 'MICROMETEORITE') {
+            hazardDirector.nextMicrometeoriteInSec = Math.max(
+                0,
+                (Number(hazardDirector.nextMicrometeoriteInSec) || 0) - scaledDt
+            );
+            if (
+                hazardDirector.nextMicrometeoriteInSec <= 0 &&
+                hazardDirector.activeHazard === null
+            ) {
+                triggerMicrometeoriteImpact();
             }
         }
 
@@ -9914,7 +10094,11 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     pos.y,
                     timeSec,
                     s.repairing ? s.repairProgress || 0 : -1,
-                    s.repairing ? 'FIX' : 'SURGE'
+                    s.repairing
+                        ? 'FIX'
+                        : s.hazardDamageSource === 'MICROMETEORITE'
+                            ? 'IMPACT'
+                            : 'SURGE'
                 );
                 return;
             }
