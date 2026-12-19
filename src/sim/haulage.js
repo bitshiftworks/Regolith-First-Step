@@ -8,8 +8,8 @@ import { makeRoadKey, parseRoadKey, getStructureAdjacentRoadKeys } from './logis
 import { getFootprintSize, addCappedResource } from './storage.js';
 
 export const HAUL_CONFIG = Object.freeze({
-    hopperCapStandard: 24,
-    hopperCapLarge: 48,
+    hopperCapStandard: 72,
+    hopperCapLarge: 144,
     roverBaseCapacity: 24,
     roverUpgradeCapacityAdd: 12,
     pickupMinThreshold: 6,
@@ -120,6 +120,14 @@ export function hasColonyHeadroom(resourceKey, resources) {
     return true;
 }
 
+export function getHaulableHopperTotal(struct, resources) {
+    if (!struct || !struct.hopper) return 0;
+    return RESOURCE_KEYS.reduce((total, key) => {
+        const amount = Number(struct.hopper[key]) || 0;
+        return total + (amount > 0.05 && hasColonyHeadroom(key, resources) ? amount : 0);
+    }, 0);
+}
+
 /**
  * Advances local output hoppers for all remote (non-umbilical) producers.
  * Pauses production cleanly once a building's hopper hits capacity.
@@ -149,10 +157,12 @@ export function tickRemoteHoppers(builder, simHours) {
         const hopper = ensureStructHopper(s);
         const cap = getHopperCap(s);
         const primaryKeys = PRIMARY_OUTPUTS[s.type] || [];
-        const primaryNeedsHeadroom = primaryKeys.some((pk) => hasColonyHeadroom(pk, res));
+        const anyOutputNeedsHeadroom =
+            primaryKeys.some((pk) => hasColonyHeadroom(pk, res)) ||
+            (!safeMode && (s.remoteRates?.ice || 0) > 0 && hasColonyHeadroom('ice', res));
 
         // Vent stranded overflow (e.g. capped Ice/O2) so it never chokes Food or O2 production
-        if (primaryNeedsHeadroom) {
+        if (anyOutputNeedsHeadroom) {
             for (let kIdx = 0; kIdx < RESOURCE_KEYS.length; kIdx++) {
                 const k = RESOURCE_KEYS[kIdx];
                 if ((hopper[k] || 0) > 0 && !hasColonyHeadroom(k, res)) {
@@ -184,7 +194,7 @@ export function tickRemoteHoppers(builder, simHours) {
         const deltas = { regolith: 0, ice: 0, o2: 0, food: 0 };
         for (let kIdx = 0; kIdx < RESOURCE_KEYS.length; kIdx++) {
             const k = RESOURCE_KEYS[kIdx];
-            if (primaryNeedsHeadroom && !hasColonyHeadroom(k, res)) continue;
+            if (anyOutputNeedsHeadroom && !hasColonyHeadroom(k, res)) continue;
             deltas[k] = rawDeltas[k];
             totalDelta += deltas[k];
         }
@@ -203,7 +213,7 @@ export function tickRemoteHoppers(builder, simHours) {
 }
 
 /**
- * Picks the closest road tile orthogonally adjacent to a structure's footprint
+ * Prefers a cardinal road tile adjacent to a structure's footprint, then a diagonal one,
  * so Cargo Rovers dock cleanly on the road lane rather than driving onto buildings.
  */
 export function pickRoadDockTile(struct, fromCol, fromRow, roadSet, catalog = {}) {
@@ -215,11 +225,17 @@ export function pickRoadDockTile(struct, fromCol, fromRow, roadSet, catalog = {}
 
     let best = null;
     let bestDist = Infinity;
+    let bestDiagonal = true;
+    const { w, h } = getFootprintSize(struct, catalog);
     for (let i = 0; i < adjKeys.length; i++) {
         const pt = parseRoadKey(adjKeys[i]);
         if (!pt) continue;
+        const dx = Math.max(struct.col - pt.col, 0, pt.col - (struct.col + w - 1));
+        const dy = Math.max(struct.row - pt.row, 0, pt.row - (struct.row + h - 1));
+        const diagonal = dx > 0 && dy > 0;
         const d = Math.abs(pt.col - fromCol) + Math.abs(pt.row - fromRow);
-        if (d < bestDist) {
+        if (!best || (bestDiagonal && !diagonal) || (diagonal === bestDiagonal && d < bestDist)) {
+            bestDiagonal = diagonal;
             bestDist = d;
             best = pt;
         }
@@ -330,23 +346,18 @@ export function findBestHaulJob(builder, rover, catalog = {}, reservedStructIds 
         if (!s.hopper) continue;
 
         // Count only units that actually have colony storage headroom
-        let haulableTotal = 0;
-        for (let k = 0; k < RESOURCE_KEYS.length; k++) {
-            const rk = RESOURCE_KEYS[k];
-            const amt = Number(s.hopper[rk]) || 0;
-            if (amt > 0.05 && hasColonyHeadroom(rk, res)) {
-                haulableTotal += amt;
-            }
-        }
+        const haulableTotal = getHaulableHopperTotal(s, res);
 
         const cap = getHopperCap(s);
         const foodPct = (res.foodUnits || 0) / Math.max(1, res.foodMaxUnits || 120);
         const o2Pct = (res.o2Units || 0) / Math.max(1, res.o2MaxUnits || 160);
+        const waterPct = (res.water || 0) / Math.max(1, res.waterCap || 100);
         const hasUrgentFood = (s.hopper.food || 0) > 0.5 && hasColonyHeadroom('food', res) && foodPct < 0.8;
         const hasUrgentO2 = (s.hopper.o2 || 0) > 0.5 && hasColonyHeadroom('o2', res) && o2Pct < 0.8;
+        const hasUrgentWater = (s.hopper.ice || 0) > 0.5 && hasColonyHeadroom('ice', res) && waterPct < 0.8;
 
         const minTrigger =
-            hasUrgentFood || hasUrgentO2
+            hasUrgentFood || hasUrgentO2 || hasUrgentWater
                 ? 2.5
                 : Math.min(HAUL_CONFIG.pickupMinThreshold, cap * 0.25);
         if (haulableTotal < minTrigger && !s.hopperFull) continue;
@@ -357,7 +368,8 @@ export function findBestHaulJob(builder, rover, catalog = {}, reservedStructIds 
         const fillRatio = haulableTotal / Math.max(1, cap);
         const lifeSupportBoost =
             (hasUrgentFood ? 3.5 + (1 - foodPct) * 5.0 : 0) +
-            (hasUrgentO2 ? 4.0 + (1 - o2Pct) * 6.0 : 0);
+            (hasUrgentO2 ? 4.0 + (1 - o2Pct) * 6.0 : 0) +
+            (hasUrgentWater ? 4.0 + (1 - waterPct) * 6.0 : 0);
         const score =
             fillRatio * 2.2 +
             (s.hopperFull ? 1.5 : 0) +

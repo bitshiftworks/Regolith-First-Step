@@ -12,3 +12,16 @@ export const ROVER_TUNING = Object.freeze({
     dockChargeRatePctPerSimSecond: 4,
     fastChargeRatePctPerSimSecond: 10,
 });
+
+const ROVER_STATES = new Set([
+    'IDLE', 'RECHARGING', 'MOVING', 'SCANNING', 'RETURNING', 'HAULING',
+    'HAULING_OUT', 'LOADING_POD', 'HAULING_BACK', 'RES_TO_PICKUP',
+    'RES_LOADING', 'RES_TO_DROPOFF', 'RES_UNLOADING', 'STRANDED', 'FAULT',
+]);
+
+export function normalizeDockedRoverState(rover) {
+    if (!ROVER_STATES.has(rover.state) &&
+        (rover.dockedBuildingId || rover.state === 'DOCKED' || !rover.state)) {
+        rover.state = rover.batteryPct >= ROVER_TUNING.batteryCapacityPct ? 'IDLE' : 'RECHARGING';
+    }
+}

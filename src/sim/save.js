@@ -6,6 +6,7 @@ import {
   WEARABLE_STRUCT_TYPES,
 } from '../data/config.js';
 import { HAZARD_TUNING, randomHazardInterval } from '../data/hazardTuning.js';
+import { normalizeDockedRoverState } from '../data/roverTuning.js';
 import { AudioFX } from '../audio/audio.js';
 import { GameState } from './state.js';
 
@@ -359,6 +360,7 @@ export const ActiveSave = (function createActiveSave() {
         b.surveyBot.batteryPct = Number.isFinite(Number(sb.surveyBot.batteryPct))
           ? Math.max(0, Math.min(100, Number(sb.surveyBot.batteryPct)))
           : 100;
+        normalizeDockedRoverState(b.surveyBot);
         b.surveyBot.emergencyDocked = Boolean(sb.surveyBot.emergencyDocked);
         b.surveyBot.dockElapsedSec = Math.max(0, Number(sb.surveyBot.dockElapsedSec) || 0);
         if (sb.surveyBot.state === 'RECHARGING' && sb.surveyBot.batteryPct === undefined) {
@@ -382,6 +384,7 @@ export const ActiveSave = (function createActiveSave() {
         b.cargoRover.batteryPct = Number.isFinite(Number(sb.cargoRover.batteryPct))
           ? Math.max(0, Math.min(100, Number(sb.cargoRover.batteryPct)))
           : 100;
+        normalizeDockedRoverState(b.cargoRover);
         b.cargoRover.emergencyDocked = Boolean(sb.cargoRover.emergencyDocked);
         b.cargoRover.dockElapsedSec = Math.max(0, Number(sb.cargoRover.dockElapsedSec) || 0);
       } else {
@@ -392,7 +395,8 @@ export const ActiveSave = (function createActiveSave() {
         b.cargoRover.carryingPod = null;
       }
       b.cargoRovers = Array.isArray(sb.cargoRovers)
-        ? cloneJSON(sb.cargoRovers).map((rover) => ({
+        ? cloneJSON(sb.cargoRovers).map((rover) => {
+          const normalized = {
             ...rover,
             homeBuildingId: rover.homeBuildingId || 'lm-lander',
             dockedBuildingId:
@@ -404,7 +408,10 @@ export const ActiveSave = (function createActiveSave() {
             emergencyDocked: Boolean(rover.emergencyDocked),
             dockElapsedSec: Math.max(0, Number(rover.dockElapsedSec) || 0),
             tracks: Array.isArray(rover.tracks) ? rover.tracks.slice(-80) : [],
-          }))
+          };
+          normalizeDockedRoverState(normalized);
+          return normalized;
+        })
         : [];
       b.cargoFleetOwned = Math.max(
         0,

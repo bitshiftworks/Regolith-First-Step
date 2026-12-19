@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { findRoverPath, getRoverPathLayoutKey } from '../src/sim/logisticsGraph.js';
+
+test('road bends stay on the road while unroaded goals remain reachable', () => {
+    const roads = ['25,25', '26,25', '27,25', '28,25', '28,26', '28,27', '28,28'];
+    const builder = { activeTier: 1, roads, structures: [], craters: [] };
+    const path = findRoverPath(25, 25, 28, 28, builder);
+    assert.ok(path.every(({ col, row }) => roads.includes(`${col},${row}`)));
+    const offRoadPath = findRoverPath(25, 25, 30, 28, builder);
+    assert.deepEqual(offRoadPath.at(-1), { col: 30, row: 28 });
+});
+
+test('same-count road, structure, and crater edits invalidate route layout', () => {
+    const builder = {
+        activeTier: 1, roads: ['25,25'], structures: [{ type: 'silo', col: 26, row: 25, w: 2, h: 2 }],
+        craters: [{ cx: 28, cy: 28, radius: 1, graded: false }],
+    };
+    const initial = getRoverPathLayoutKey(builder);
+    builder.roads[0] = '25,26';
+    const movedRoad = getRoverPathLayoutKey(builder);
+    assert.notEqual(movedRoad, initial);
+    builder.structures[0].col++;
+    const movedStructure = getRoverPathLayoutKey(builder);
+    assert.notEqual(movedStructure, movedRoad);
+    builder.craters[0].graded = true;
+    assert.notEqual(getRoverPathLayoutKey(builder), movedStructure);
+});
+
+test('off-road travel detours around a water tank and crater', () => {
+    const builder = {
+        activeTier: 1, roads: [], structures: [{ type: 'water_tank', col: 27, row: 25, w: 2, h: 2 }],
+        craters: [{ cx: 30, cy: 25, radius: 0.6, graded: false }],
+    };
+    const path = findRoverPath(25, 25, 32, 25, builder);
+    assert.ok(path.every(({ col, row }) => !(col >= 27 && col <= 28 && row >= 25 && row <= 26)));
+    assert.ok(path.every(({ col, row }) => !(col === 30 && row === 25)));
+    assert.deepEqual(path.at(-1), { col: 32, row: 25 });
+});

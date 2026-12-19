@@ -19,6 +19,7 @@ import { AudioFX } from '../audio/audio.js';
 import { MissionArchive } from '../sim/archive.js';
 import { GameState } from '../sim/state.js';
 import { ActiveSave } from '../sim/save.js';
+import { getHopperCap, getHaulableHopperTotal } from '../sim/haulage.js';
 import {
     ensureStudioProfile,
     signInWithGoogle,
@@ -1746,6 +1747,9 @@ export const UIController = (function createUIController() {
             } else if (cr.state === 'HAULING_BACK') {
                 elColonyCargoStatus.textContent = 'DELIVERING CARGO';
                 elColonyCargoStatus.style.color = 'var(--accent-cyan)';
+            } else if (cr.state === 'HAULING' || (typeof cr.state === 'string' && cr.state.startsWith('RES_'))) {
+                elColonyCargoStatus.textContent = 'HAULING CARGO';
+                elColonyCargoStatus.style.color = 'var(--accent-cyan)';
             } else if (cr.state === 'RECHARGING') {
                 elColonyCargoStatus.textContent = 'CHARGING';
                 elColonyCargoStatus.style.color = 'var(--accent-cyan)';
@@ -2161,9 +2165,12 @@ export const UIController = (function createUIController() {
             if ((h.ice || 0) > 0.05) hParts.push(`${h.ice.toFixed(1)}t Ice`);
             if ((h.o2 || 0) > 0.05) hParts.push(`${h.o2.toFixed(1)} O2`);
             if ((h.food || 0) > 0.05) hParts.push(`${h.food.toFixed(1)} Food`);
-            const cap = struct.type === 'ag_hangar' ? 48 : 24;
+            const cap = getHopperCap(struct);
             const total = (h.regolith || 0) + (h.ice || 0) + (h.o2 || 0) + (h.food || 0);
-            const routeNote = !struct.connectedToHub
+            const haulableTotal = getHaulableHopperTotal(struct, b.resources);
+            const routeNote = struct.hopperFull && haulableTotal < 1
+                ? 'STORAGE FULL'
+                : !struct.connectedToHub
                 ? 'LINK ROAD TO HUB FOR CRG-01 PICKUP'
                 : struct.hopperFull
                     ? 'HOPPER FULL — AWAITING CRG-01'

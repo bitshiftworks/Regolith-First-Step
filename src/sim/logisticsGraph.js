@@ -439,6 +439,8 @@ export function rebuildLogisticsGraph(builder, catalog = {}) {
    =================================================================== */
 
 const PASSABLE_STRUCT_TYPES = new Set(['pod', 'landing_pad']);
+const OFF_ROAD_COST = 8;
+const OBSTACLE_COST_SCALE = OFF_ROAD_COST / 2.6;
 
 const ASTAR_DIRS = [
     { dc: 1, dr: 0, diag: false },
@@ -451,10 +453,19 @@ const ASTAR_DIRS = [
     { dc: -1, dr: -1, diag: true },
 ];
 
+export function getRoverPathLayoutKey(builder) {
+    return JSON.stringify([
+        builder.activeTier, builder.cols, builder.rows, builder.landerCol, builder.landerRow,
+        builder.roads,
+        (builder.structures || []).map((s) => s && [s.type, s.col, s.row, s.w, s.h]),
+        (builder.craters || []).map((c) => c && [c.cx, c.cy, c.radius, c.graded]),
+    ]);
+}
+
 /**
  * Computes a tile-by-tile path from (startCol, startRow) to (goalCol, goalRow).
- * Strongly prefers Sintered Roads (cost 1.0) over open regolith (2.6) and routes
- * cleanly around buildings (120) and craters (45) without corner-clipping.
+ * Strongly prefers Sintered Roads (cost 1.0) over open regolith (8.0) and routes
+ * cleanly around buildings and craters without corner-clipping.
  */
 export function findRoverPath(startCol, startRow, goalCol, goalRow, builder) {
     const cols = (builder && builder.cols) || WORLD_SIZE;
@@ -508,16 +519,16 @@ export function findRoverPath(startCol, startRow, goalCol, goalRow, builder) {
     const tileMoveCost = (c, r, diag) => {
         const idx = r * cols + c;
         if (idx !== goalIdx && blockedStructTiles.has(idx)) {
-            return diag ? 170.0 : 120.0;
+            return (diag ? 170.0 : 120.0) * OBSTACLE_COST_SCALE;
         }
         if (idx !== goalIdx && isTileBlockedByCrater(c, r, craters)) {
-            return diag ? 64.0 : 45.0;
+            return (diag ? 64.0 : 45.0) * OBSTACLE_COST_SCALE;
         }
         const onRoad = roadSet.has(makeRoadKey(c, r)) || (c === landerCol && r === landerRow);
         if (onRoad) {
             return diag ? 1.414 : 1.0;
         }
-        return diag ? 3.68 : 2.6;
+        return diag ? OFF_ROAD_COST * Math.SQRT2 : OFF_ROAD_COST;
     };
 
     // Compact binary min-heap for fast <1ms queries across 60x60
@@ -562,7 +573,12 @@ export function findRoverPath(startCol, startRow, goalCol, goalRow, builder) {
     };
 
     gScore[startIdx] = 0;
-    heapPush(startIdx, Math.abs(sc - gc) + Math.abs(sr - gr));
+    const heuristic = (c, r) => {
+        const dx = Math.abs(c - gc);
+        const dy = Math.abs(r - gr);
+        return Math.max(dx, dy) + (1.414 - 1) * Math.min(dx, dy);
+    };
+    heapPush(startIdx, heuristic(sc, sr));
 
     let found = false;
     while (heapIdx.length > 0) {
@@ -599,8 +615,7 @@ export function findRoverPath(startCol, startRow, goalCol, goalRow, builder) {
             if (tentativeG < gScore[nIdx]) {
                 gScore[nIdx] = tentativeG;
                 cameFrom[nIdx] = cur;
-                const h = Math.abs(nc - gc) + Math.abs(nr - gr);
-                heapPush(nIdx, tentativeG + h);
+                heapPush(nIdx, tentativeG + heuristic(nc, nr));
             }
         }
     }

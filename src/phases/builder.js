@@ -9,7 +9,7 @@ import {
     MTV_CONFIG,
 } from '../data/config.js';
 import { HAZARD_TUNING, randomHazardInterval } from '../data/hazardTuning.js';
-import { ROVER_TUNING } from '../data/roverTuning.js';
+import { ROVER_TUNING, normalizeDockedRoverState } from '../data/roverTuning.js';
 
 import { getUnlockedMemos } from '../data/memos.js';
 
@@ -33,7 +33,7 @@ import {
     ensureCraterNames,
 } from '../sim/craters.js';
 
-import { rebuildLogisticsGraph, findRoverPath } from '../sim/logisticsGraph.js';
+import { rebuildLogisticsGraph, findRoverPath, getRoverPathLayoutKey } from '../sim/logisticsGraph.js';
 import {
     WATER_BALANCE,
     getFootprintSize,
@@ -53,6 +53,7 @@ import {
     getHopperCap,
     getHopperTotal,
     getHopperFillRatio,
+    getHaulableHopperTotal,
     getCargoRoverCapacity,
     getCargoTotal,
     getPrimaryCargoResource,
@@ -106,6 +107,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
     let terrainKey = '';
     let fogPattern = null;
     let nextStructId = 1;
+    let roverPathLayouts = new WeakMap();
     let logisticsGraph = {
         roadStates: new Map(),
         structStates: new Map(),
@@ -2391,8 +2393,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             } else if (s.type === 'rover_garage') {
                 if (!s.surgeDamaged) garageCount++;
             } else if (s.type === 'ag_hangar') {
-                if (!s.surgeDamaged && !s.hopperFull) {
-                    agHangarLoadCount++;
+                if (!s.surgeDamaged && (!s.hopperFull || remoteHaul)) {
+                    if (!s.hopperFull) agHangarLoadCount++;
                     const { w: fw, h: fh } = getFootprintSize(s, BUILD_CATALOG);
                     const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice', fw, fh);
                     const o2Add = iceAnom ? (iceAnom.highYield ? 1.8 : 1.2) * wm : 0;
@@ -2425,8 +2427,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             } else if (s.type === 'launch_complex') {
                 if (!s.surgeDamaged) launchComplexCount++;
             } else if (s.type === 'sinterer') {
-                if (!s.surgeDamaged && !s.hopperFull) {
-                    sintererLoadCount++;
+                if (!s.surgeDamaged && (!s.hopperFull || remoteHaul)) {
+                    if (!s.hopperFull) sintererLoadCount++;
                     const veinAnom = getRevealedAnomalyNear(s.col, s.row, 'vein');
                     const veinMult = veinAnom ? (veinAnom.highYield ? 2.5 : 2.0) : 1.0;
                     const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice');
@@ -2444,8 +2446,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     }
                 }
             } else if (s.type === 'scrubber') {
-                if (!s.surgeDamaged && !s.hopperFull) {
-                    scrubberLoadCount++;
+                if (!s.surgeDamaged && (!s.hopperFull || remoteHaul)) {
+                    if (!s.hopperFull) scrubberLoadCount++;
                     const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice');
                     const o2Add = iceAnom ? (iceAnom.highYield ? 2.2 : 1.5) * wm : 0;
                     const iceAdd = iceAnom ? (iceAnom.highYield ? 3.8 : 2.4) * wm : 0;
@@ -2463,8 +2465,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     }
                 }
             } else if (s.type === 'hydroponics') {
-                if (!s.surgeDamaged && !s.hopperFull) {
-                    hydroLoadCount++;
+                if (!s.surgeDamaged && (!s.hopperFull || remoteHaul)) {
+                    if (!s.hopperFull) hydroLoadCount++;
                     const iceAnom = getRevealedAnomalyNear(s.col, s.row, 'ice');
                     const o2Add = iceAnom ? (iceAnom.highYield ? 0.9 : 0.6) * wm : 0;
                     const foodAdd = iceAnom ? (iceAnom.highYield ? 0.8 : 0.5) * wm : 0;
@@ -2648,6 +2650,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
     function initColony(site, initialPayload, precisionMode, beaconPlaced, beaconCoords) {
         const b = GameState.builder;
+        roverPathLayouts = new WeakMap();
         const prof =
             COLONY_SITE_PROFILES[(site && site.id) || 'south-pole-rim'] ||
             COLONY_SITE_PROFILES['south-pole-rim'];
@@ -3633,8 +3636,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         let fromRow = startRow;
         let elapsedSeconds = 0;
         path.forEach((waypoint) => {
-            const diagonal = waypoint.col !== fromCol && waypoint.row !== fromRow;
-            const tileDistance = diagonal ? Math.SQRT2 : 1;
+            const tileDistance = Math.hypot(waypoint.col - fromCol, waypoint.row - fromRow);
             const onRoad =
                 hasRoadAt(fromCol, fromRow) ||
                 (fromCol === b.landerCol && fromRow === b.landerRow);
@@ -4031,7 +4033,8 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 r.batteryPct = ROVER_TUNING.batteryCapacityPct;
             }
             r.batteryPct = Math.max(0, Math.min(ROVER_TUNING.batteryCapacityPct, r.batteryPct));
-            if (!r.dockedBuildingId && r.state === 'IDLE') {
+            normalizeDockedRoverState(r);
+            if (!r.dockedBuildingId && (r.state === 'IDLE' || r.state === 'RECHARGING')) {
                 r.dockedBuildingId = r.homeBuildingId;
             }
         });
@@ -5553,6 +5556,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
 
         // Helper: move any rover smoothly along a road-preferring, building/crater-avoiding A* path
         // with 2.5x speed boost on Sintered Roads and passive 3x3 trail vision for Survey Bot (SRV-02)!
+        let roverLayoutKey;
         function stepRoverToward(rover, targetCol, targetRow, baseSpeedPx, stepDt) {
             const adapter = getRoverAdapters().find((candidate) => candidate.rover === rover);
             if (adapter && adapter.batteryPct <= 0 && !adapter.dockedBuildingId) {
@@ -5562,14 +5566,19 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 rover.dockTargetBuildingId = null;
                 return false;
             }
-            const pathKey = `${targetCol},${targetRow}|${b.roads ? b.roads.length : 0}|${b.structures ? b.structures.length : 0}|${b.activeTier || 1}`;
+            if (!roverLayoutKey) {
+                roverLayoutKey = getRoverPathLayoutKey(b);
+            }
+            const pathKey = `${targetCol},${targetRow}`;
             if (
                 rover.pathTargetKey !== pathKey ||
+                roverPathLayouts.get(rover) !== roverLayoutKey ||
                 !Array.isArray(rover.path) ||
                 rover.path.length === 0
             ) {
                 rover.path = findRoverPath(rover.col, rover.row, targetCol, targetRow, b);
                 rover.pathTargetKey = pathKey;
+                roverPathLayouts.set(rover, roverLayoutKey);
             }
 
             const wp = rover.path.length > 0 ? rover.path[0] : { col: targetCol, row: targetRow };
@@ -8178,11 +8187,15 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             'o2_tank',
             'ag_hangar',
             'rover_garage',
+            'sinterer',
+            'scrubber',
+            'hydroponics',
         ]);
 
-        // Pick ONE road-to-building dock per structure (closest cardinal road tile to its center)
+        // Pick one cardinal dock per structure, falling back to a diagonal dock.
         const dockLinks = new Set();
         const CARDINAL_OFFSETS = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+        const DIAGONAL_OFFSETS = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
         for (let i = 0; i < b.structures.length; i++) {
             const st = b.structures[i];
             if (!st || !ROAD_DOCK_TYPES.has(st.type)) continue;
@@ -8195,21 +8208,24 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             let best = null;
             let bestDist = Infinity;
 
-            for (let dy = 0; dy < h; dy++) {
-                for (let dx = 0; dx < w; dx++) {
-                    const fc = st.col + dx;
-                    const fr = st.row + dy;
-                    for (let d = 0; d < CARDINAL_OFFSETS.length; d++) {
-                        const rc = fc + CARDINAL_OFFSETS[d][0];
-                        const rr = fr + CARDINAL_OFFSETS[d][1];
-                        if (!roadSet.has(roadKey(rc, rr))) continue;
-                        const dist = Math.hypot(rc - midC, rr - midR);
-                        if (dist < bestDist) {
-                            bestDist = dist;
-                            best = `${rc},${rr}->${fc},${fr}`;
+            for (const offsets of [CARDINAL_OFFSETS, DIAGONAL_OFFSETS]) {
+                for (let dy = 0; dy < h; dy++) {
+                    for (let dx = 0; dx < w; dx++) {
+                        const fc = st.col + dx;
+                        const fr = st.row + dy;
+                        for (let d = 0; d < offsets.length; d++) {
+                            const rc = fc + offsets[d][0];
+                            const rr = fr + offsets[d][1];
+                            if (!roadSet.has(roadKey(rc, rr))) continue;
+                            const dist = Math.hypot(rc - midC, rr - midR);
+                            if (dist < bestDist) {
+                                bestDist = dist;
+                                best = `${rc},${rr}->${fc},${fr}`;
+                            }
                         }
                     }
                 }
+                if (best) break;
             }
             if (best) dockLinks.add(best);
         }
@@ -8235,10 +8251,10 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
             const nLeft = connectsTo(col, row, col - 1, row);
             const nRight = connectsTo(col, row, col + 1, row);
 
-            const dUpLeft = connectsTo(col, row, col - 1, row - 1) && !(nUp || nLeft);
-            const dUpRight = connectsTo(col, row, col + 1, row - 1) && !(nUp || nRight);
-            const dDownLeft = connectsTo(col, row, col - 1, row + 1) && !(nDown || nLeft);
-            const dDownRight = connectsTo(col, row, col + 1, row + 1) && !(nDown || nRight);
+            const dUpLeft = dockLinks.has(`${col},${row}->${col - 1},${row - 1}`) || (connectsTo(col, row, col - 1, row - 1) && !(nUp || nLeft));
+            const dUpRight = dockLinks.has(`${col},${row}->${col + 1},${row - 1}`) || (connectsTo(col, row, col + 1, row - 1) && !(nUp || nRight));
+            const dDownLeft = dockLinks.has(`${col},${row}->${col - 1},${row + 1}`) || (connectsTo(col, row, col - 1, row + 1) && !(nDown || nLeft));
+            const dDownRight = dockLinks.has(`${col},${row}->${col + 1},${row + 1}`) || (connectsTo(col, row, col + 1, row + 1) && !(nDown || nRight));
 
             visible.push({
                 key,
@@ -10171,9 +10187,12 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                 ctx.fillText('REPEATER ON', pos.x, pos.y + TILE_SIZE * 0.39);
             } else if (needsPhysicalHaulage(s) && s.hopperFull) {
                 const hasCR = Boolean(b.cargoRover && b.cargoRover.unlocked);
+                const haulableTotal = getHaulableHopperTotal(s, b.resources);
                 ctx.fillStyle = '#fb7185';
                 ctx.fillText(
-                    !s.connectedToHub
+                    haulableTotal < 1
+                        ? 'STORAGE FULL'
+                        : !s.connectedToHub
                         ? 'NO ROAD LINK'
                         : !hasCR
                             ? 'NEED CRG-01'
@@ -10913,6 +10932,7 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
         ensureTilesArray();
         terrainKey = '';
         lastLogisticsSig = '';
+        roverPathLayouts = new WeakMap();
         if (Array.isArray(b.structures)) {
             b.structures.forEach((s) => {
                 const { w, h } = getFootprintSize(s, BUILD_CATALOG);
