@@ -10806,11 +10806,14 @@ export const BaseBuilderEngine = (function createBaseBuilderEngine() {
                     ctx.strokeRect(tx + 2, ty + 2, TILE_SIZE - 4, TILE_SIZE - 4);
                 } else if (b.selectedTool === 'demolish') {
                     const valid = Boolean((existing && !existing.isLandmark) || (!existing && hasRoadAt(col, row)));
+                    const { w, h } = getFootprintSize(existing, BUILD_CATALOG);
+                    const hx = existing ? existing.col * TILE_SIZE : tx;
+                    const hy = existing ? existing.row * TILE_SIZE : ty;
                     ctx.fillStyle = valid ? 'rgba(244, 63, 94, 0.24)' : 'rgba(148, 163, 184, 0.08)';
                     ctx.strokeStyle = valid ? '#f43f5e' : 'rgba(148, 163, 184, 0.35)';
                     ctx.lineWidth = 1.6;
-                    ctx.fillRect(tx + 1, ty + 1, TILE_SIZE - 2, TILE_SIZE - 2);
-                    ctx.strokeRect(tx + 1, ty + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+                    ctx.fillRect(hx + 1, hy + 1, w * TILE_SIZE - 2, h * TILE_SIZE - 2);
+                    ctx.strokeRect(hx + 1, hy + 1, w * TILE_SIZE - 2, h * TILE_SIZE - 2);
                 } else if (b.selectedTool && BUILD_CATALOG[b.selectedTool]) {
                     const spec = BUILD_CATALOG[b.selectedTool];
                     const afford = canAfford(b.selectedTool);

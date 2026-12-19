@@ -121,3 +121,85 @@ test('multi-tile native artwork stays aligned with live and ghost footprint fram
         assert.ok(Math.abs((ghost.y + ghost.h / 2) - (ghostFrame.y + ghostFrame.h / 2)) < 0.001);
     }
 });
+
+test('deconstruct hover and click target the same complete footprint', async (t) => {
+    globalThis.window = {
+        innerWidth: 1600, innerHeight: 1000, devicePixelRatio: 1, addEventListener() {},
+    };
+    globalThis.document = {
+        createElement: () => ({ getContext: () => createRecordingContext().ctx }),
+    };
+    const { BaseBuilderEngine } = await import('../src/phases/builder.js');
+    const { GameState } = await import('../src/sim/state.js');
+    const { ActiveSave } = await import('../src/sim/save.js');
+    t.mock.method(ActiveSave, 'save', () => true);
+    BaseBuilderEngine.initColony(null, {}, 'standard', false, null);
+    const b = GameState.builder;
+    const lander = b.structures.find((s) => s.id === 'lm-lander');
+    const landmarks = b.structures.filter((s) => s.isLandmark);
+    b.activeTier = 4;
+    b.revealed.fill(1);
+    b.craters = [];
+    b.anomalies = [];
+    b.selectedTool = 'demolish';
+    b.selectedStructureId = null;
+    b.camera.zoom = 1;
+    b.camera.panX = 0;
+    b.camera.panY = 0;
+    b.zoomAnim = 1;
+    GameState.phase = 'BASE_BUILDER';
+    BaseBuilderEngine.computeView(1600, 1000, 1);
+
+    const screenPos = (col, row) => ({
+        x: 800 + (col - (lander.col + 1)) * 56,
+        y: 469 + (row - (lander.row + 1)) * 56,
+    });
+    const highlight = (col, row, valid) => {
+        b.hoverTile = { col, row };
+        const { ctx, shapes } = createRecordingContext();
+        BaseBuilderEngine.render(ctx, 1600, 1000, 1, 0);
+        const shape = shapes.find((item) =>
+            item.kind === 'strokeRect' &&
+            item.strokeStyle === (valid ? '#f43f5e' : 'rgba(148, 163, 184, 0.35)')
+        );
+        assert.ok(shape, `highlight at ${col},${row}`);
+        return { x: shape.x, y: shape.y, w: shape.w, h: shape.h };
+    };
+    const expected = (col, row, w, h) => {
+        const pos = screenPos(col, row);
+        return { x: pos.x + 1, y: pos.y + 1, w: w * 56 - 2, h: h * 56 - 2 };
+    };
+
+    for (const [type, w, h] of [['silo', 2, 2], ['ag_hangar', 3, 2], ['battery', 1, 1]]) {
+        for (const [dx, dy] of [[0, 0], [w - 1, h - 1]]) {
+            const subject = { id: 'subject', type, col: 26, row: 28 };
+            const neighbor = { id: 'neighbor', type: 'battery', col: 24, row: 28 };
+            b.structures = [lander, subject, neighbor];
+            b.roads = [];
+            assert.deepEqual(highlight(26 + dx, 28 + dy, true), expected(26, 28, w, h));
+            const pos = screenPos(26 + dx + 0.5, 28 + dy + 0.5);
+            BaseBuilderEngine.handleTap(pos.x, pos.y);
+            assert.equal(b.structures.some((s) => s.id === 'subject'), false);
+            assert.equal(b.structures.some((s) => s.id === 'neighbor'), true);
+        }
+    }
+
+    b.structures = [lander];
+    b.roads = ['25,30'];
+    assert.deepEqual(highlight(25, 30, true), expected(25, 30, 1, 1));
+    assert.deepEqual(highlight(24, 30, false), expected(24, 30, 1, 1));
+    for (const landmark of landmarks) {
+        b.structures = landmark === lander ? [lander] : [lander, landmark];
+        const w = landmark.w || 1;
+        const h = landmark.h || 1;
+        for (const [dx, dy] of [[0, 0], [w - 1, h - 1]]) {
+            assert.deepEqual(
+                highlight(landmark.col + dx, landmark.row + dy, false),
+                expected(landmark.col, landmark.row, w, h)
+            );
+            const pos = screenPos(landmark.col + dx + 0.5, landmark.row + dy + 0.5);
+            BaseBuilderEngine.handleTap(pos.x, pos.y);
+            assert.ok(b.structures.includes(landmark));
+        }
+    }
+});
